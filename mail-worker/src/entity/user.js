@@ -16,6 +16,7 @@ const user = sqliteTable('user', {
 	device: text('device'),
 	sort: text('sort').default(0),
 	sendCount: text('send_count').default(0),
+	forwardCount: integer('forward_count').default(0).notNull(),
 	regKeyId: integer('reg_key_id').default(0).notNull(),
 	agentEnabled: integer('agent_enabled').default(0).notNull(),
 	agentAutoDraft: integer('agent_auto_draft').default(0).notNull(),

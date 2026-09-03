@@ -67,6 +67,14 @@ function createFixture() {
 		CREATE TABLE mail_principal_link (
 			account_id INTEGER PRIMARY KEY, desired_state TEXT NOT NULL, actual_state TEXT NOT NULL
 		);
+		CREATE TABLE attachments (
+			att_id INTEGER PRIMARY KEY AUTOINCREMENT,
+			user_id INTEGER NOT NULL, email_id INTEGER NOT NULL, account_id INTEGER NOT NULL,
+			key TEXT NOT NULL, filename TEXT, mime_type TEXT, size INTEGER,
+			status INTEGER NOT NULL DEFAULT 0, type INTEGER NOT NULL DEFAULT 0,
+			disposition TEXT, related TEXT, content_id TEXT, mime_part_index INTEGER,
+			encoding TEXT, create_time TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		);
 		CREATE TABLE email (
 			email_id INTEGER PRIMARY KEY AUTOINCREMENT, send_email TEXT, name TEXT,
 			account_id INTEGER NOT NULL, user_id INTEGER NOT NULL, subject TEXT, text TEXT,
@@ -95,7 +103,17 @@ function createFixture() {
 	const EMAIL = { send: vi.fn(async () => ({ messageId: 'cf-message-1' })) };
 	return {
 		sqlite,
-		env: { db: createD1Adapter(sqlite), r2: bucket, EMAIL, MAIL_BRIDGE_HMAC_KEY: SECRET },
+		env: {
+			db: createD1Adapter(sqlite),
+			r2: bucket,
+			kv: {
+				get: vi.fn(async () => ({ emailPrefixFilter: '' })),
+				put: vi.fn(),
+			},
+			domain: ['charcoalgo.com'],
+			EMAIL,
+			MAIL_BRIDGE_HMAC_KEY: SECRET,
+		},
 		bucket,
 		EMAIL,
 	};
@@ -230,7 +248,7 @@ describe.sequential('Bridge raw-send Worker API', () => {
 		expect(Array.from(sentBytes)).toEqual(Array.from(raw));
 		expect(new TextDecoder().decode(sentBytes)).toContain('X-Custom-Trace: keep-me');
 		expect(new TextDecoder().decode(sentBytes)).toContain('AP8Q');
-		expect(fixture.bucket.put).toHaveBeenCalledOnce();
+		expect(fixture.bucket.put).toHaveBeenCalledTimes(2);
 		expect(fixture.sqlite.prepare('SELECT COUNT(*) AS count FROM email').get()).toEqual({ count: 1 });
 		const archived = fixture.sqlite.prepare('SELECT type, status, raw_key, source_key FROM email').get();
 		expect(archived).toMatchObject({ type: 1, status: 1 });
@@ -249,7 +267,7 @@ describe.sequential('Bridge raw-send Worker API', () => {
 		await sendRawMime(input);
 		await expect(sendRawMime(input)).resolves.toMatchObject({ duplicate: true, state: 'SENT' });
 		expect(fixture.EMAIL.send).toHaveBeenCalledOnce();
-		expect(fixture.bucket.put).toHaveBeenCalledOnce();
+		expect(fixture.bucket.put).toHaveBeenCalledTimes(2);
 		expect(fixture.sqlite.prepare('SELECT COUNT(*) AS count FROM email').get()).toEqual({ count: 1 });
 	});
 
@@ -304,8 +322,8 @@ describe.sequential('Bridge raw-send Worker API', () => {
 		await sendRawMime({ ...base, rawMime: rawMime({ body: 'first body' }) });
 		await expect(sendRawMime({ ...base, rawMime: rawMime({ body: 'different body' }) }))
 			.rejects.toMatchObject({ code: 'RAW_SEND_IDEMPOTENCY_CONFLICT', status: 409 });
-		expect(fixture.bucket.put).toHaveBeenCalledOnce();
-		expect(fixture.bucket.objects.size).toBe(1);
+		expect(fixture.bucket.put).toHaveBeenCalledTimes(2);
+		expect(fixture.bucket.objects.size).toBe(2);
 		expect(fixture.EMAIL.send).toHaveBeenCalledOnce();
 	});
 

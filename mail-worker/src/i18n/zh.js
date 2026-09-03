@@ -10,6 +10,8 @@ const zh = {
 	accountLimit: '添加邮箱数量到达限制',
 	delMyAccount: '不可以删除自己的邮箱',
 	noUserAccount: '该邮箱不属于当前用户',
+	forwardNotAllowed: '仅拥有转发权限且角色每日转发额度大于 0 时才能配置。',
+	forwardDestinationUnavailable: '该地址未在管理员预验证的转发地址池中，请联系管理员。',
 	usernameLengthLimit: '用户名长度超出限制',
 	noOsSendPic: '对象存储未配置不能发送正文图片',
 	noOsDomainSendAtt: '对象存储域名未配置不能发送附件',
@@ -74,6 +76,7 @@ const zh = {
 	perms: {
 		"邮件": "邮件",
 		"邮件发送": "邮件发送",
+		"邮件转发": "邮件转发",
 		"邮件删除": "邮件删除",
 		"邮箱侧栏": "邮箱侧栏",
 		"邮箱查看": "邮箱查看",

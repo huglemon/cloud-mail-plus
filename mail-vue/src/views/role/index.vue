@@ -127,6 +127,10 @@
                     <el-option :label="$t('btnBan')" value="ban"/>
                   </el-select>
               </span>
+              <span class="send-num" v-if="data.permKey === 'email:forward'" @click.stop>
+                <el-input-number v-model="form.forwardCount" controls-position="right" :min="0" :max="99999" size="small" :placeholder="$t('dailyForwardLimit')"/>
+                <span class="quota-unit">{{ $t('daily') }}</span>
+              </span>
               <span class="send-num" v-if="data.permKey === 'account:add'" @click.stop>
                 <el-input-number v-model="form.accountCount" controls-position="right" :min="0" :max="99999"
                                  size="small" :placeholder="$t('total')">
@@ -184,6 +188,7 @@ const form = reactive({
   banEmail: [],
   sendType: 'count',
   sendCount: 0,
+  forwardCount: 0,
   accountCount: 0,
   sort: 0,
   isDefault: 0,
@@ -328,6 +333,7 @@ function resetForm() {
   form.sort = 0
   form.sendType = 'count'
   form.sendCount = 0
+  form.forwardCount = 0
   form.accountCount = 0
   form.banEmail = []
   form.availDomain = []
@@ -344,6 +350,7 @@ function openRoleSet(role) {
   form.description = role.description
   form.sendType = role.sendType
   form.sendCount = role.sendCount
+  form.forwardCount = role.forwardCount
   form.accountCount = role.accountCount
   form.banEmail = role.banEmail
   form.availDomain = role.availDomain

@@ -22,7 +22,6 @@
       <div class="notice icon-item" @click="openNotice">
         <Icon icon="streamline-plump:announcement-megaphone"/>
       </div>
-      <AgentToggle />
       <el-dropdown ref="userinfoRef" @visible-change="e => userInfoShow = e" :teleported="false" popper-class="detail-dropdown">
         <div class="avatar" @click="userInfoHide" >
           <div class="avatar-text">
@@ -48,6 +47,7 @@
               <div>
                 <span style="margin-right: 10px">{{ $t('sendCount') }}</span>
                 <span style="margin-right: 10px">{{ $t('accountCount') }}</span>
+                <span v-if="forwardQuota" style="margin-right: 10px">{{ $t('dailyForwardLimit') }}</span>
               </div>
               <div>
                 <div>
@@ -64,6 +64,9 @@
                   <el-tag v-else-if="!accountCount && hasPerm('account:add')">{{ $t('unlimited') }}</el-tag>
                   <el-tag v-else-if="!hasPerm('account:add')">{{ $t('unauthorized') }}</el-tag>
                 </div>
+                <div v-if="forwardQuota">
+                  <span style="margin-right: 5px">{{ forwardQuota }}</span>
+                </div>
               </div>
             </div>
             <div class="logout">
@@ -79,7 +82,6 @@
 <script setup>
 import router from "@/router";
 import hanburger from '@/components/hamburger/index.vue'
-import AgentToggle from '@/components/agent/AgentToggle.vue'
 import {logout} from "@/request/login.js";
 import {Icon} from "@iconify/vue";
 import {useUiStore} from "@/store/ui.js";
@@ -160,6 +162,16 @@ const sendCount = computed(() => {
 
   return userStore.user.sendCount + '/' + userStore.user.role.sendCount
 })
+
+const forwardQuota = computed(() => {
+  const limit = Number(userStore.user.role?.forwardCount);
+  if (!hasPerm('email:forward') || !Number.isFinite(limit) || limit <= 0) {
+    return null;
+  }
+
+  const used = Number(userStore.user.forwardCount);
+  return `${Math.max(0, limit - (Number.isFinite(used) ? used : 0))} / ${limit}`;
+});
 
 function userInfoHide(e) {
     if (userInfoShow.value) {

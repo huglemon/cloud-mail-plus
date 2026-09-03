@@ -273,16 +273,16 @@
                 </div>
               </div>
               <div class="setting-item">
-                <div><span>{{ $t('otherEmail') }}</span></div>
+                <div><span>{{ $t('forwardDestinationPool') }}</span></div>
                 <div class="forward">
-                  <span>{{ setting.forwardStatus === 0 ? $t('enabled') : $t('disabled') }}</span>
-                  <el-button class="opt-button" size="small" type="primary" @click="openThirdEmailSetting">
+                  <span>{{ forwardDestinations.length }}</span>
+                  <el-button class="opt-button" size="small" type="primary" @click="openForwardDestinations">
                     <Icon icon="fluent:settings-48-regular" width="18" height="18"/>
                   </el-button>
                 </div>
               </div>
               <div class="setting-item">
-                <div><span>{{ $t('forwardingRules') }}</span></div>
+                <div><span>{{ $t('telegramRules') }}</span></div>
                 <div class="forward">
                   <span>{{ setting.ruleType === 0 ? $t('forwardAll') : $t('rules') }}</span>
                   <el-button class="opt-button" size="small" type="primary" @click="openForwardRules">
@@ -557,6 +557,26 @@
           </div>
         </template>
       </el-dialog>
+      <el-dialog v-model="forwardDestinationsShow" :title="$t('forwardDestinationPool')" width="560px">
+        <p class="forward-pool-desc">{{ $t('forwardDestinationPoolDesc') }}</p>
+        <div class="forward-pool-add">
+          <el-input v-model="forwardDestinationEmail" :placeholder="$t('forwardEmailPlaceholder')" @keyup.enter="addDestination"/>
+          <el-button type="primary" :loading="forwardDestinationLoading" @click="addDestination">{{ $t('add') }}</el-button>
+        </div>
+        <el-table :data="forwardDestinations" empty-text="-">
+          <el-table-column prop="email" :label="$t('emailAccount')"/>
+          <el-table-column :label="$t('status')" width="170">
+            <template #default="{ row }">
+              <el-switch :model-value="row.enabled" :active-value="1" :inactive-value="0" @change="enabled => setDestinationEnabled(row, enabled)"/>
+            </template>
+          </el-table-column>
+          <el-table-column :label="$t('action')" width="90">
+            <template #default="{ row }">
+              <el-button link type="danger" @click="removeDestination(row)">{{ $t('delete') }}</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-dialog>
       <el-dialog
           v-model="thirdEmailShow"
           class="forward-dialog"
@@ -752,7 +772,7 @@
 
 <script setup>
 import {computed, defineOptions, reactive, ref} from "vue";
-import {deleteBackground, setBackground, settingQuery, settingSet} from "@/request/setting.js";
+import {addForwardDestination, deleteBackground, deleteForwardDestination, forwardDestinationList, setBackground, setForwardDestinationEnabled, settingQuery, settingSet} from "@/request/setting.js";
 import {useSettingStore} from "@/store/setting.js";
 import {useUiStore} from "@/store/ui.js";
 import {useUserStore} from "@/store/user.js";
@@ -789,6 +809,10 @@ const tgSettingShow = ref(false)
 const noticePopupShow = ref(false)
 const thirdEmailShow = ref(false)
 const forwardRulesShow = ref(false)
+const forwardDestinationsShow = ref(false)
+const forwardDestinations = ref([])
+const forwardDestinationEmail = ref('')
+const forwardDestinationLoading = ref(false)
 const emailPrefixShow = ref(false)
 const showResendList = ref(false)
 const settingStore = useSettingStore();
@@ -892,6 +916,7 @@ function getSettings() {
     resetNoticeForm()
     resetAddS3Form()
     resetEmailPrefix()
+    refreshForwardDestinations()
   })
 }
 
@@ -1037,6 +1062,44 @@ function openThirdEmailSetting() {
     forwardEmail.value.push(...list)
   }
   thirdEmailShow.value = true
+}
+
+function openForwardDestinations() {
+  forwardDestinationEmail.value = ''
+  forwardDestinationsShow.value = true
+  refreshForwardDestinations()
+}
+
+function refreshForwardDestinations() {
+  forwardDestinationList().then(list => {
+    forwardDestinations.value = list
+  })
+}
+
+function addDestination() {
+  if (!isEmail(forwardDestinationEmail.value)) {
+    ElMessage({ message: t('notEmailMsg'), type: 'error', plain: true })
+    return
+  }
+  forwardDestinationLoading.value = true
+  addForwardDestination(forwardDestinationEmail.value).then(() => {
+    forwardDestinationEmail.value = ''
+    refreshForwardDestinations()
+  }).finally(() => {
+    forwardDestinationLoading.value = false
+  })
+}
+
+function setDestinationEnabled(destination, enabled) {
+  setForwardDestinationEnabled(destination.forwardDestinationId, enabled).then(() => {
+    destination.enabled = enabled
+  })
+}
+
+function removeDestination(destination) {
+  deleteForwardDestination(destination.forwardDestinationId).then(() => {
+    forwardDestinations.value = forwardDestinations.value.filter(item => item.forwardDestinationId !== destination.forwardDestinationId)
+  })
 }
 
 function openEmailPrefix() {

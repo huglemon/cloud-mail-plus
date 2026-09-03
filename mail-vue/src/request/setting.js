@@ -19,3 +19,19 @@ export function setBackground(background) {
 export function deleteBackground() {
     return http.delete('/setting/deleteBackground')
 }
+
+export function forwardDestinationList() {
+    return http.get('/setting/forwardDestination/list')
+}
+
+export function addForwardDestination(email) {
+    return http.post('/setting/forwardDestination/add', { email })
+}
+
+export function setForwardDestinationEnabled(forwardDestinationId, enabled) {
+    return http.put('/setting/forwardDestination/setEnabled', { forwardDestinationId, enabled })
+}
+
+export function deleteForwardDestination(forwardDestinationId) {
+    return http.delete('/setting/forwardDestination/delete', { params: { forwardDestinationId } })
+}

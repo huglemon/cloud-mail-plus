@@ -34,7 +34,6 @@ export async function init() {
         const [s, user] = await Promise.all([websiteConfig(), userPromise]);
         setting = s;
         settingStore.settings = setting;
-        settingStore.domainList = setting.domainList;
         document.title = setting.title;
 
         if (user) {
@@ -51,7 +50,6 @@ export async function init() {
     } else {
         setting = await websiteConfig();
         settingStore.settings = setting;
-        settingStore.domainList = setting.domainList;
         document.title = setting.title;
     }
 

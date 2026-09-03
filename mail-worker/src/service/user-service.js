@@ -57,6 +57,7 @@ const userService = {
 		const user = {};
 		user.userId = userRow.userId;
 		user.sendCount = userRow.sendCount;
+		user.forwardCount = userRow.forwardCount;
 		user.email = userRow.email;
 		user.account = account;
 		user.name = account.name;
@@ -407,6 +408,10 @@ const userService = {
 		const roleList = await roleService.selectByIdsAndSendType(c, 'email:send', roleConst.sendType.DAY);
 		const roleIds = roleList.map(action => action.roleId);
 		await orm(c).update(user).set({ sendCount: 0 }).where(inArray(user.type, roleIds)).run();
+	},
+
+	async resetDayForwardCount(c) {
+		await orm(c).update(user).set({ forwardCount: 0 }).run();
 	},
 
 	async resetSendCount(c, params) {

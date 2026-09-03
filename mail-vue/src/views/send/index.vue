@@ -19,6 +19,9 @@
       <Icon class="icon" @click="changeTimeSort" icon="material-symbols-light:timer-arrow-up-outline" v-else
             width="28" height="28"/>
     </template>
+    <template #name="{ email }">
+      {{ sentRecipientLabel(email) }}
+    </template>
   </emailScroll>
 </template>
 
@@ -62,6 +65,16 @@ function jumpContent(email) {
   emailStore.contentData.showStar = true
   emailStore.contentData.showReply = true
   router.push('/message')
+}
+
+function sentRecipientLabel(email) {
+  if (email?.toEmail) return email.toEmail;
+  try {
+    const recipients = JSON.parse(email?.recipient || '[]');
+    return recipients.map(item => item?.address).filter(Boolean).join(', ');
+  } catch {
+    return '';
+  }
 }
 
 function addStar(email) {

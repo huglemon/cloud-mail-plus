@@ -10,6 +10,8 @@ const en = {
 	accountLimit: 'Email address limit reached',
 	delMyAccount: 'Cannot delete your own email',
 	noUserAccount: 'This email does not belong to the current user',
+	forwardNotAllowed: 'Forwarding requires permission and a role daily forwarding limit above zero.',
+	forwardDestinationUnavailable: 'This address is not in the administrator-verified forwarding destination pool. Please contact an administrator.',
 	usernameLengthLimit: 'Username length exceeds the limit',
 	noOsSendPic: 'Cannot send body images: object storage not configured',
 	noOsDomainSendAtt: 'Cannot send attachments: object storage domain not configured',
@@ -74,6 +76,7 @@ const en = {
 	perms: {
 		"邮件": "Emails",
 		"邮件发送": "Send Email",
+		"邮件转发": "Mail Forwarding",
 		"邮件删除": "Delete Email",
 		"邮箱侧栏": "Email Address",
 		"邮箱查看": "View Email",

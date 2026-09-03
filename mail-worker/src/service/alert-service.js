@@ -53,7 +53,9 @@ export async function monitorInboundSync(env) {
 		SELECT email_id AS emailId, stalwart_sync_status AS status,
 			stalwart_sync_error AS error, stalwart_sync_updated_at AS updatedAt
 		FROM email
-		WHERE stalwart_sync_status IN ('FAILED', 'BLOCKED_PRINCIPAL')
+		WHERE stalwart_sync_status = 'FAILED'
+			OR (stalwart_sync_status = 'BLOCKED_PRINCIPAL'
+				AND stalwart_sync_updated_at >= datetime('now', '-2 hours'))
 			OR (stalwart_sync_status IN ('PENDING', 'RETRYING')
 				AND stalwart_sync_updated_at <= datetime('now', '-10 minutes'))
 		ORDER BY email_id DESC LIMIT 20

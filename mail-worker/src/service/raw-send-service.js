@@ -1,9 +1,15 @@
 import PostalMime from 'postal-mime';
+import { parseHTML } from 'linkedom';
 
 import { emailConst, isDel } from '../const/entity-const';
+import { attConst } from '../const/entity-const';
+import constant from '../const/constant';
 import cfEmailService from './cf-email-service';
 import { saveOutboundMessageIds } from './outbound-message-id-service';
 import { storeRawEmail } from './raw-email-service';
+import attService from './att-service';
+import fileUtils from '../utils/file-utils';
+import { isReferencedCid, normalizeContentId, normalizeDisposition } from '../utils/mime-utils';
 
 export const RAW_SEND_PATH = '/external/send-raw';
 const MAX_CLOCK_SKEW_SECONDS = 300;
@@ -224,6 +230,29 @@ async function parseAndValidateMimeFrom(rawMime, senderEmail) {
 }
 
 async function archiveSent({ env, stored, parsed, sender, recipients, archiveKey, messageId }) {
+	const attachments = (parsed?.attachments || []).map((item, mimePartIndex) => {
+		const contentId = normalizeContentId(item.contentId) || null;
+		const disposition = normalizeDisposition(item.contentDisposition || item.disposition) || null;
+		return {
+			content: item.content,
+			contentId,
+			disposition,
+			filename: item.filename || `attachment-${mimePartIndex + 1}`,
+			mimeType: item.mimeType || 'application/octet-stream',
+			mimePartIndex,
+		};
+	});
+	const cidAttachments = attachments.filter(item => item.contentId);
+	let archivedHtml = parsed?.html || '';
+	if (archivedHtml && cidAttachments.length) {
+		const { document } = parseHTML(archivedHtml);
+		for (const image of Array.from(document.querySelectorAll('img'))) {
+			const src = image.getAttribute('src');
+			const attachment = cidAttachments.find(item => isReferencedCid(item.contentId, src));
+			if (attachment) image.setAttribute('src', `{{domain}}${constant.ATTACHMENT_PREFIX}${await fileUtils.getBuffHash(attachment.content)}${fileUtils.getExtFileName(attachment.filename)}`);
+		}
+		archivedHtml = document.toString();
+	}
 	const parsedRecipients = [parsed?.to, parsed?.cc, parsed?.bcc]
 		.flatMap(value => Array.isArray(value) ? value : [])
 		.map(value => value?.address)
@@ -245,7 +274,7 @@ async function archiveSent({ env, stored, parsed, sender, recipients, archiveKey
 		sender.userId,
 		parsed?.subject || '',
 		parsed?.text || '',
-		parsed?.html || '',
+		archivedHtml,
 		JSON.stringify(parsed?.cc || []),
 		JSON.stringify(parsed?.bcc || []),
 		recipientJson,
@@ -260,6 +289,37 @@ async function archiveSent({ env, stored, parsed, sender, recipients, archiveKey
 	const row = await env.db.prepare('SELECT email_id AS emailId FROM email WHERE source_key = ?')
 		.bind(archiveKey).first();
 	if (!row) throw new RawSendError('RAW_SEND_ARCHIVE_FAILED', 'sent message could not be archived', { status: 503, retryable: true });
+	if (attachments.length > 0) {
+		const existing = await env.db.prepare('SELECT att_id AS attId FROM attachments WHERE email_id = ? LIMIT 1')
+			.bind(row.emailId).first();
+		if (!existing) {
+			if (archivedHtml !== (parsed?.html || '')) {
+				await env.db.prepare('UPDATE email SET content = ? WHERE email_id = ?')
+					.bind(archivedHtml, row.emailId).run();
+			}
+			const attachmentRows = [];
+			for (const attachment of attachments) {
+				const key = constant.ATTACHMENT_PREFIX
+					+ await fileUtils.getBuffHash(attachment.content)
+					+ fileUtils.getExtFileName(attachment.filename);
+				attachmentRows.push({
+					content: attachment.content,
+					accountId: sender.accountId,
+					emailId: row.emailId,
+					filename: attachment.filename,
+					key,
+					mimePartIndex: attachment.mimePartIndex,
+					mimeType: attachment.mimeType,
+					size: attachment.content?.length ?? attachment.content?.byteLength ?? 0,
+					type: attachment.contentId ? attConst.type.EMBED : attConst.type.ATT,
+					userId: sender.userId,
+					contentId: attachment.contentId,
+					disposition: attachment.disposition,
+				});
+			}
+			await attService.addAtt({ env }, attachmentRows);
+		}
+	}
 	// SMTP 的一封邮件会按信封收件人并行拆分。归档行按 message scope
 	// 去重，但每个分支仍需把自己的（含 Bcc）收件人原子合并进去。
 	for (const recipient of archivedRecipients) {

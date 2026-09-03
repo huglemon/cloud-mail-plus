@@ -155,29 +155,7 @@
     </el-dialog>
     <el-dialog v-model="showAdd" :title="$t('addUser')">
       <div class="container">
-        <el-input v-model="addForm.email" type="text" :placeholder="$t('emailAccount')" autocomplete="off">
-          <template #append>
-            <div @click.stop="openSelect">
-              <el-select
-                  ref="mySelect"
-                  v-model="addForm.suffix"
-                  :placeholder="$t('select')"
-                  class="select"
-              >
-                <el-option
-                    v-for="item in domainList"
-                    :key="item"
-                    :label="item"
-                    :value="item"
-                />
-              </el-select>
-              <div>
-                <span>{{ addForm.suffix }}</span>
-                <Icon class="setting-icon" icon="mingcute:down-small-fill" width="20" height="20"/>
-              </div>
-            </div>
-          </template>
-        </el-input>
+        <el-input v-model="addForm.email" type="text" :placeholder="$t('emailAccount')" autocomplete="off"/>
         <el-input type="password" v-model="addForm.password" :placeholder="$t('password')"/>
         <el-select v-model="addForm.type" :placeholder="$t('perm')">
           <el-option v-for="item in roleList" :label="item.name" :value="item.roleId" :key="item.roleId"/>
@@ -434,11 +412,9 @@ const triggerRef = ref({
     return position.value;
   }
 })
-const domainList = settingStore.domainList
 
 const addForm = reactive({
   email: '',
-  suffix: settingStore.domainList[0],
   password: '',
   type: null,
 })
@@ -466,7 +442,6 @@ const pagerCount = ref(10)
 const settingLoading = ref(false)
 const tableLoading = ref(true)
 const roleList = reactive([])
-const mySelect = ref({})
 const accountList = reactive([])
 const accountParams = reactive({
   size: 10,
@@ -676,13 +651,8 @@ const tableRowFormatter = (data) => {
   return data.row.email
 }
 
-const openSelect = () => {
-  mySelect.value.toggleMenu()
-}
-
 function resetAddForm() {
   addForm.email = ''
-  addForm.suffix = settingStore.domainList[0]
   addForm.type = null
   addForm.password = ''
 }
@@ -702,7 +672,7 @@ function submit() {
     return
   }
 
-  if (!isEmail(addForm.email + addForm.suffix)) {
+  if (!isEmail(addForm.email)) {
     ElMessage({
       message: t('notEmailMsg'),
       type: "error",
@@ -740,7 +710,7 @@ function submit() {
 
   addLoading.value = true
   const form = {...addForm}
-  form.email = form.email + form.suffix
+  form.email = form.email.trim().toLowerCase()
   userAdd(form).then(() => {
     addLoading.value = false
     showAdd.value = false

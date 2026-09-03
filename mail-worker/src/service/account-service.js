@@ -12,6 +12,8 @@ import turnstileService from './turnstile-service';
 import roleService from './role-service';
 import { t } from '../i18n/i18n';
 import verifyRecordService from './verify-record-service';
+import forwardDestinationService, { normalizeEmail } from './forward-destination-service';
+import permService from './perm-service';
 import {
 	createAccount,
 	enqueueProvisioningJob,
@@ -240,6 +242,39 @@ const accountService = {
 			throw new BizError(t('usernameLengthLimit'));
 		}
 		await orm(c).update(account).set({name}).where(and(eq(account.userId, userId),eq(account.accountId, accountId))).run();
+	},
+
+	async setForward(c, params, userId) {
+		const { accountId, enabled } = params;
+		const accountRow = await this.selectById(c, Number(accountId));
+		if (!accountRow || accountRow.userId !== userId) {
+			throw new BizError(t('noUserAccount'), 403);
+		}
+
+		const [userRow, permKeys] = await Promise.all([
+			userService.selectById(c, userId),
+			permService.userPermKeys(c, userId)
+		]);
+		const roleRow = await roleService.selectById(c, userRow.type);
+		if (!permKeys.includes('email:forward') || !roleRow.forwardCount) {
+			throw new BizError(t('forwardNotAllowed'), 403);
+		}
+
+		const forwardEnabled = Number(enabled) === 1;
+		const forwardEmail = normalizeEmail(params.forwardEmail);
+		if (!forwardEmail) {
+			await orm(c).update(account).set({ forwardEnabled: 0, forwardEmail: '' }).where(eq(account.accountId, accountRow.accountId)).run();
+			return;
+		}
+
+		if (!verifyUtils.isEmail(forwardEmail)) {
+			throw new BizError(t('notEmail'));
+		}
+		if (!await forwardDestinationService.isEnabled(c, forwardEmail)) {
+			throw new BizError(t('forwardDestinationUnavailable'), 403);
+		}
+
+		await orm(c).update(account).set({ forwardEnabled: forwardEnabled ? 1 : 0, forwardEmail }).where(eq(account.accountId, accountRow.accountId)).run();
 	},
 
 	async allAccount(c, params) {

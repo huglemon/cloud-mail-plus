@@ -33,10 +33,36 @@ const dbInit = {
 		await this.v3DB(c);
 		await this.v3_1DB(c);
 		await this.v3_2DB(c);
+		await this.v3_3DB(c);
 		await this.v3_4DB(c);
 		await this.v3_5DB(c);
+		await c.env.db.prepare(`INSERT OR IGNORE INTO perm (name, perm_key, pid, type, sort) VALUES ('邮件转发', 'email:forward', 21, 2, 3);`).run();
 		await settingService.refresh(c);
 		return c.text('success');
+	},
+
+	async v3_3DB(c) {
+		const statements = [
+			`ALTER TABLE account ADD COLUMN forward_email TEXT NOT NULL DEFAULT '';`,
+			`ALTER TABLE account ADD COLUMN forward_enabled INTEGER NOT NULL DEFAULT 0;`,
+			`ALTER TABLE role ADD COLUMN forward_count INTEGER NOT NULL DEFAULT 0;`,
+			`ALTER TABLE user ADD COLUMN forward_count INTEGER NOT NULL DEFAULT 0;`,
+			`CREATE TABLE IF NOT EXISTS forward_destination (
+				forward_destination_id INTEGER PRIMARY KEY AUTOINCREMENT,
+				email TEXT NOT NULL UNIQUE,
+				enabled INTEGER NOT NULL DEFAULT 1,
+				create_time TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+				update_time TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+			);`
+		];
+
+		for (const statement of statements) {
+			try {
+				await c.env.db.prepare(statement).run();
+			} catch (e) {
+				console.warn(`跳过字段：${e.message}`);
+			}
+		}
 	},
 
 	async v3_4DB(c) {
@@ -630,6 +656,8 @@ const dbInit = {
 			add_email_verify INTEGER NOT NULL
 		  )
 		`).run();
+
+		await this.v3_3DB(c);
 
 		try {
 			await c.env.db.prepare(`

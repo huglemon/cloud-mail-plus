@@ -29,6 +29,7 @@
                   <el-dropdown-menu>
                     <el-dropdown-item @click="openMailClient(item)">{{ $t('mailClientSettings') }}</el-dropdown-item>
                     <el-dropdown-item v-if="hasPerm('email:send')" @click="openSetName(item)">{{ $t('rename') }}</el-dropdown-item>
+                    <el-dropdown-item v-if="canForward" @click="openForward(item)">{{ $t('mailForwarding') }}</el-dropdown-item>
                     <el-dropdown-item v-if="item.accountId !== userStore.user.account.accountId" @click="setAsTop(item, index)">{{ $t('pin') }}</el-dropdown-item>
                     <el-dropdown-item v-if="item.accountId !== userStore.user.account.accountId && hasPerm('account:delete')"
                                       @click="remove(item)">{{ $t('delete') }}
@@ -81,29 +82,7 @@
     </el-scrollbar>
     <el-dialog v-model="showAdd" :title="$t('addAccount')">
       <div class="container">
-        <el-input v-model="addForm.email" ref="addRef" type="text" :placeholder="$t('emailAccount')" autocomplete="off">
-          <template #append>
-            <div @click.stop="openSelect">
-              <el-select
-                  ref="mySelect"
-                  v-model="addForm.suffix"
-                  :placeholder="$t('select')"
-                  class="select"
-              >
-                <el-option
-                    v-for="item in domainList"
-                    :key="item"
-                    :label="item"
-                    :value="item"
-                />
-              </el-select>
-              <div>
-                <span>{{ addForm.suffix }}</span>
-                <Icon class="setting-icon" icon="mingcute:down-small-fill" width="20" height="20"/>
-              </div>
-            </div>
-          </template>
-        </el-input>
+        <el-input v-model="addForm.email" ref="addRef" type="text" :placeholder="$t('emailAccount')" autocomplete="off"/>
         <el-button class="btn" type="primary" @click="submit" :loading="addLoading"
         >{{ $t('add') }}
         </el-button>
@@ -127,6 +106,16 @@
         </el-button>
       </div>
     </el-dialog>
+    <el-dialog v-model="forwardShow" :title="$t('mailForwarding')" width="420px">
+      <p class="forward-desc">{{ $t('mailForwardingDesc') }}</p>
+      <el-input v-model="forwardForm.email" :placeholder="$t('forwardEmailPlaceholder')" autocomplete="off"/>
+      <template #footer>
+        <div class="dialog-footer">
+          <el-switch v-model="forwardForm.enabled" :active-value="1" :inactive-value="0" :active-text="$t('enable')" :inactive-text="$t('disable')"/>
+          <el-button type="primary" :loading="forwardLoading" @click="saveForward">{{ $t('save') }}</el-button>
+        </div>
+      </template>
+    </el-dialog>
     <MailClientSetupDialog
         v-model="mailSetupShow"
         :setup="mailSetup"
@@ -138,12 +127,13 @@
 </template>
 <script setup>
 import {Icon} from "@iconify/vue";
-import {nextTick, reactive, ref, watch} from "vue";
+import {nextTick, reactive, ref, watch, computed} from "vue";
 import {
   accountList,
   accountAdd,
   accountDelete,
   accountSetName,
+  accountSetForward,
   accountSetAllReceive,
   accountSetAsTop,
   getMailAccess,
@@ -164,10 +154,10 @@ const {t} = useI18n();
 const userStore = useUserStore();
 const accountStore = useAccountStore();
 const settingStore = useSettingStore();
+const canForward = computed(() => hasPerm('email:forward') && Number(userStore.user.role?.forwardCount) > 0);
 const emailStore = useEmailStore();
 const showAdd = ref(false)
 const addLoading = ref(false);
-const domainList = settingStore.domainList
 const accounts = reactive([])
 const noLoading = ref(false)
 const loading = ref(false)
@@ -175,6 +165,9 @@ const followLoading = ref(false);
 const verifyShow = ref(false)
 const setNameShow = ref(false)
 const setNameLoading = ref(false)
+const forwardShow = ref(false)
+const forwardLoading = ref(false)
+const forwardForm = reactive({ email: '', enabled: 0 })
 const mailSetupShow = ref(false)
 const mailPasswordLoading = ref(false)
 const mailSetup = reactive({ email: '', password: '', status: '', canRotate: false, imap: {}, smtp: {} })
@@ -190,15 +183,12 @@ let first = true
 let mailSetupRequestId = 0
 let mailPasswordRequestId = 0
 const addForm = reactive({
-  email: '',
-  suffix: settingStore.domainList[0]
+  email: ''
 })
 let skeletonRows = 10
 const queryParams = {
   size: 30
 }
-
-const mySelect = ref()
 
 if (hasPerm('account:query')) {
   getAccountList()
@@ -208,10 +198,6 @@ watch(() => accountStore.changeUserAccountName, () => {
   accounts[0].name = accountStore.changeUserAccountName
 })
 
-
-const openSelect = () => {
-  mySelect.value.toggleMenu()
-}
 
 window.onTurnstileError = (e) => {
   if (verifyErrorCount >= 4) {
@@ -281,6 +267,26 @@ function openSetName(accountItem) {
   accountName.value = accountItem.name
   account = accountItem
   setNameShow.value = true
+}
+
+function openForward(accountItem) {
+  account = accountItem
+  forwardForm.email = accountItem.forwardEmail || ''
+  forwardForm.enabled = accountItem.forwardEnabled || 0
+  forwardShow.value = true
+}
+
+function saveForward() {
+  forwardLoading.value = true
+  accountSetForward(account.accountId, forwardForm.email, forwardForm.enabled).then(() => {
+    account.forwardEmail = forwardForm.email.trim().toLowerCase()
+    account.forwardEnabled = forwardForm.enabled
+    forwardShow.value = false
+    ElMessage({ message: t('setSuccess'), type: 'success', plain: true })
+    userStore.refreshUserInfo()
+  }).finally(() => {
+    forwardLoading.value = false
+  })
 }
 
 function setAllReceive(account) {
@@ -508,16 +514,7 @@ function submit() {
     return
   }
 
-  if (addForm.email.length < settingStore.settings.minEmailPrefix) {
-    ElMessage({
-      message: t('minEmailPrefix', {msg: settingStore.settings.minEmailPrefix}),
-      type: 'error',
-      plain: true,
-    })
-    return
-  }
-
-  if (!isEmail(addForm.email + addForm.suffix)) {
+  if (!isEmail(addForm.email)) {
     ElMessage({
       message: t('notEmailMsg'),
       type: "error",
@@ -552,7 +549,7 @@ function submit() {
   }
 
   addLoading.value = true
-  accountAdd(addForm.email + addForm.suffix, verifyToken).then(lifecycle => {
+  accountAdd(addForm.email.trim().toLowerCase(), verifyToken).then(lifecycle => {
 	const account = lifecycle.account
     addLoading.value = false
     showAdd.value = false

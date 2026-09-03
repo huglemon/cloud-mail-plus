@@ -16,6 +16,8 @@ const roleService = {
 	async add(c, params, userId) {
 
 		let { name, permIds, banEmail, availDomain } = params;
+		const hasForwardPerm = await orm(c).select({ permId: perm.permId }).from(perm).where(eq(perm.permKey, 'email:forward')).get();
+		params.forwardCount = hasForwardPerm && permIds.includes(hasForwardPerm.permId) && Number(params.forwardCount) <= 0 ? 100 : Number(params.forwardCount) || 0;
 
 		if (!name) {
 			throw new BizError(t('emptyRoleName'));
@@ -65,6 +67,8 @@ const roleService = {
 	async setRole(c, params) {
 
 		let { name, permIds, roleId, banEmail, availDomain } = params;
+		const hasForwardPerm = await orm(c).select({ permId: perm.permId }).from(perm).where(eq(perm.permKey, 'email:forward')).get();
+		params.forwardCount = hasForwardPerm && permIds.includes(hasForwardPerm.permId) ? Math.max(0, Number(params.forwardCount) || 0) : 0;
 
 		if (!name) {
 			throw new BizError(t('emptyRoleName'));
