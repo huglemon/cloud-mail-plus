@@ -5,6 +5,8 @@ import {
 } from './bridge-client.js';
 
 const DEFAULT_TIMEOUT_MS = 20_000;
+const MAX_SNAPSHOT_BYTES = 1024 * 1024;
+const MAX_SNAPSHOT_PRINCIPALS = 10_000;
 const encoder = new TextEncoder();
 const ENSURE_ACTIONS = new Set(['CREATE', 'RECONCILE']);
 const LIFECYCLE_ACTIONS = new Set(['SUSPEND', 'RESUME', 'DELETE']);
@@ -75,6 +77,100 @@ function safePrincipalId(value) {
 	if (typeof value !== 'string' || !value || value.length > 256) return null;
 	if (value.includes(String.fromCharCode(10)) || value.includes(String.fromCharCode(13))) return null;
 	return value;
+}
+
+function normalizeSnapshotDomain(value) {
+	const domain = requireString(value, 'domain').toLowerCase().replace(/\.$/, '');
+	const labels = domain.split('.');
+	if (
+		domain.length > 253
+		|| labels.length < 2
+		|| labels.some(label => (
+			label.length > 63
+			|| !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label)
+		))
+	) {
+		throw new TypeError('domain must be a valid ASCII mail domain');
+	}
+	return domain;
+}
+
+function normalizeSnapshotEmail(value, domain) {
+	const email = typeof value === 'string' ? value.trim().toLowerCase() : '';
+	if (
+		!email || email.length > 320 || /[\r\n]/.test(email)
+		|| !/^[^\s@<>]+@[^\s@<>]+$/.test(email)
+		|| email.slice(email.lastIndexOf('@') + 1) !== domain
+	) {
+		throw new RetryableBridgeError('BRIDGE_INVALID_RESPONSE');
+	}
+	return email;
+}
+
+async function readBoundedJson(response, maxBytes = MAX_SNAPSHOT_BYTES) {
+	const declaredLength = Number(response.headers.get('content-length'));
+	if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+		throw new RetryableBridgeError('BRIDGE_RESPONSE_TOO_LARGE');
+	}
+	if (!response.body?.getReader) throw new RetryableBridgeError('BRIDGE_INVALID_RESPONSE');
+
+	const reader = response.body.getReader();
+	const chunks = [];
+	let size = 0;
+	try {
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			size += value.byteLength;
+			if (size > maxBytes) {
+				await reader.cancel();
+				throw new RetryableBridgeError('BRIDGE_RESPONSE_TOO_LARGE');
+			}
+			chunks.push(value);
+		}
+	} finally {
+		reader.releaseLock();
+	}
+	const bytes = new Uint8Array(size);
+	let offset = 0;
+	for (const chunk of chunks) {
+		bytes.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	try {
+		return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+	} catch (error) {
+		if (error instanceof BridgeRequestError) throw error;
+		throw new RetryableBridgeError('BRIDGE_INVALID_RESPONSE');
+	}
+}
+
+function validatePrincipalSnapshot(value, domain) {
+	if (
+		!value || typeof value !== 'object' || Array.isArray(value)
+		|| Object.keys(value).length !== 1 || !Array.isArray(value.principals)
+		|| value.principals.length > MAX_SNAPSHOT_PRINCIPALS
+	) {
+		throw new RetryableBridgeError('BRIDGE_INVALID_RESPONSE');
+	}
+	const seenPrincipalIds = new Set();
+	return value.principals.map((principal) => {
+		if (
+			!principal || typeof principal !== 'object' || Array.isArray(principal)
+			|| Object.keys(principal).sort().join(',') !== 'email,principalId'
+		) {
+			throw new RetryableBridgeError('BRIDGE_INVALID_RESPONSE');
+		}
+		const principalId = safePrincipalId(principal.principalId);
+		if (!principalId || seenPrincipalIds.has(principalId)) {
+			throw new RetryableBridgeError('BRIDGE_INVALID_RESPONSE');
+		}
+		seenPrincipalIds.add(principalId);
+		return {
+			principalId,
+			email: normalizeSnapshotEmail(principal.email, domain),
+		};
+	});
 }
 
 function requestFor(input) {
@@ -166,6 +262,52 @@ export function createProvisioningBridgeClient({
 	if (typeof randomUUID !== 'function') throw new TypeError('randomUUID must be a function');
 
 	return Object.freeze({
+		async listPrincipals({ domain } = {}) {
+			const normalizedDomain = normalizeSnapshotDomain(domain);
+			const method = 'GET';
+			const path = `/v1/principals?domain=${encodeURIComponent(normalizedDomain)}`;
+			const timestampValue = Number(now());
+			if (!Number.isFinite(timestampValue)) throw new TypeError('now must return a finite timestamp');
+			const timestamp = String(Math.floor(timestampValue / 1_000));
+			const nonce = requireString(randomUUID(), 'nonce');
+			const bodyHash = await sha256Hex(new Uint8Array());
+			const canonical = [method, path, timestamp, nonce, bodyHash].join('\n');
+			const signature = await hmacSha256Hex(secret, canonical);
+			const controller = new AbortController();
+			const timer = setTimeout(() => controller.abort(), requestTimeoutMs);
+
+			try {
+				const response = await fetchImpl(`${normalizedBaseUrl}${path}`, {
+					method,
+					redirect: 'manual',
+					headers: {
+						'x-bridge-timestamp': timestamp,
+						'x-bridge-nonce': nonce,
+						'x-bridge-content-sha256': bodyHash,
+						'x-bridge-signature': signature,
+					},
+					signal: controller.signal,
+				});
+				if (!response.ok) {
+					const metadata = await responseMetadata(response);
+					const details = { status: response.status, requestId: metadata.requestId };
+					const code = metadata.code || `BRIDGE_HTTP_${response.status}`;
+					if (response.status === 408 || response.status === 429 || response.status >= 500) {
+						throw new RetryableBridgeError(code, undefined, details);
+					}
+					throw new PermanentBridgeError(code, undefined, details);
+				}
+				return validatePrincipalSnapshot(await readBoundedJson(response), normalizedDomain);
+			} catch (error) {
+				if (error instanceof BridgeRequestError) throw error;
+				if (controller.signal.aborted || error?.name === 'AbortError') {
+					throw new RetryableBridgeError('BRIDGE_TIMEOUT');
+				}
+				throw new RetryableBridgeError('BRIDGE_NETWORK_ERROR');
+			} finally {
+				clearTimeout(timer);
+			}
+		},
 		async execute(input) {
 			const request = requestFor(input);
 			const body = JSON.stringify(request.body);
@@ -324,10 +466,20 @@ export async function rotateMailboxPassword(env, input) {
 	return await client.rotatePassword(input);
 }
 
-export { DEFAULT_TIMEOUT_MS };
+export async function fetchProvisioningSnapshot(env, domain) {
+	const client = createProvisioningBridgeClient({
+		baseUrl: env?.MAIL_BRIDGE_URL,
+		hmacSecret: env?.MAIL_BRIDGE_HMAC_KEY,
+		timeoutMs: env?.MAIL_BRIDGE_TIMEOUT_MS || DEFAULT_TIMEOUT_MS,
+	});
+	return await client.listPrincipals({ domain });
+}
+
+export { DEFAULT_TIMEOUT_MS, MAX_SNAPSHOT_BYTES, MAX_SNAPSHOT_PRINCIPALS };
 
 export default {
 	createProvisioningBridgeClient,
 	deliverProvisioningToBridge,
+	fetchProvisioningSnapshot,
 	rotateMailboxPassword,
 };

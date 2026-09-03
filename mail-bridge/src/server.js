@@ -7,7 +7,7 @@ import { IdempotencyStore, OperationLedger } from './security/idempotency-store.
 import { FileOperationLedger } from './security/file-operation-ledger.js';
 import { FileNonceStore } from './security/file-nonce-store.js';
 import { operationFingerprint, runIdempotentOperation } from './security/idempotent-operation.js';
-import { PrincipalClient } from './stalwart/principal-client.js';
+import { PrincipalClient, normalizeDomain } from './stalwart/principal-client.js';
 import { InboundClient } from './stalwart/inbound-client.js';
 import { SentClient } from './stalwart/sent-client.js';
 import {
@@ -142,6 +142,26 @@ export function createServer({
 				credentialState: result.password || reconciled ? 'UNKNOWN' : result.credentialState,
 			}),
 		});
+	});
+	app.get('/v1/principals', async (request, reply) => {
+		reply.header('Cache-Control', 'no-store');
+		let domain;
+		try {
+			if (typeof request.query?.domain !== 'string') throw new TypeError('domain is required');
+			domain = normalizeDomain(request.query.domain);
+		} catch {
+			const error = new Error('domain must be a valid mail domain');
+			error.code = 'INVALID_DOMAIN';
+			error.statusCode = 400;
+			throw error;
+		}
+		const snapshot = await principalClient.listDomainPrincipals(domain);
+		return {
+			principals: snapshot.map((principal) => ({
+				principalId: principal.principalId,
+				email: principal.email,
+			})),
+		};
 	});
 	app.post('/v1/principals/:id/rotate-password', async (request) => {
 		const body = jsonBody(request);

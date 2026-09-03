@@ -5,6 +5,7 @@ import {
 	PrincipalClientError,
 	StalwartPrincipalClient,
 	generatePassword,
+	normalizeDomain,
 	normalizeMailbox,
 	resumedPermissions,
 	suspendedPermissions,
@@ -83,6 +84,13 @@ describe('principal input and credential helpers', () => {
 		expect(() => normalizeMailbox('alice@localhost')).toThrow(TypeError);
 	});
 
+	it('normalizes valid domains and rejects malformed labels', () => {
+		expect(normalizeDomain(' CharcoalGo.COM ')).toBe('charcoalgo.com');
+		for (const value of ['localhost', '-bad.example', 'bad-.example', 'bad..example', 'bad_domain.com']) {
+			expect(() => normalizeDomain(value)).toThrow(TypeError);
+		}
+	});
+
 	it('generates at least 20 characters exclusively from CSPRNG bytes', () => {
 		const randomBytes = vi.fn((length) => Buffer.from(
 			Array.from({ length }, (_, index) => index),
@@ -97,6 +105,81 @@ describe('principal input and credential helpers', () => {
 });
 
 describe('StalwartPrincipalClient lookup and ensure', () => {
+	it('reads every account query page and returns only snapshot whitelist fields', async () => {
+		const secondAccount = {
+			...ACCOUNT,
+			id: 'account-d',
+			name: 'bob',
+			emailAddress: undefined,
+		};
+		const fetchMock = vi.fn();
+		queueDomain(fetchMock);
+		fetchMock
+			.mockResolvedValueOnce(response('x:Account/query', {
+				ids: [ACCOUNT.id], position: 0, total: 2, queryState: 'state-1',
+			}, 'c3'))
+			.mockResolvedValueOnce(response('x:Account/get', {
+				list: [ACCOUNT], notFound: [],
+			}, 'c4'))
+			.mockResolvedValueOnce(response('x:Account/query', {
+				ids: [secondAccount.id], position: 1, total: 2, queryState: 'state-1',
+			}, 'c5'))
+			.mockResolvedValueOnce(response('x:Account/get', {
+				list: [secondAccount], notFound: [],
+			}, 'c6'));
+
+		const result = await makeClient(fetchMock).listDomainPrincipals('CHARCOALGO.COM', { pageSize: 1 });
+		expect(result).toEqual([
+			{ principalId: ACCOUNT.id, email: 'alice@charcoalgo.com' },
+			{ principalId: secondAccount.id, email: 'bob@charcoalgo.com' },
+		]);
+		expect(Object.keys(result[0])).toEqual(['principalId', 'email']);
+		expect(requestBody(fetchMock, 2).methodCalls[0][1]).toEqual({
+			filter: { '@type': 'User', domainId: DOMAIN.id },
+			position: 0,
+			limit: 1,
+			calculateTotal: true,
+		});
+		expect(requestBody(fetchMock, 4).methodCalls[0][1].position).toBe(1);
+		expect(requestBody(fetchMock, 3).methodCalls[0][1].properties).toEqual([
+			'id', '@type', 'name', 'domainId', 'emailAddress',
+		]);
+	});
+
+	it('fails closed when paginated account results are incomplete or change total', async () => {
+		const incompleteFetch = vi.fn();
+		queueDomain(incompleteFetch);
+		incompleteFetch.mockResolvedValueOnce(response('x:Account/query', {
+			ids: [], position: 0, total: 1, queryState: 'state-1',
+		}, 'c3'));
+		await expect(makeClient(incompleteFetch).listDomainPrincipals(DOMAIN.name, { pageSize: 1 }))
+			.rejects.toMatchObject({ code: 'JMAP_PROTOCOL_ERROR' });
+
+		const changingFetch = vi.fn();
+		queueDomain(changingFetch);
+		changingFetch
+			.mockResolvedValueOnce(response('x:Account/query', {
+				ids: [ACCOUNT.id], position: 0, total: 2, queryState: 'state-1',
+			}, 'c3'))
+			.mockResolvedValueOnce(response('x:Account/get', { list: [ACCOUNT] }, 'c4'))
+			.mockResolvedValueOnce(response('x:Account/query', {
+				ids: ['account-d'], position: 1, total: 3, queryState: 'state-2',
+			}, 'c5'));
+		await expect(makeClient(changingFetch).listDomainPrincipals(DOMAIN.name, { pageSize: 1 }))
+			.rejects.toMatchObject({ code: 'PRINCIPAL_SNAPSHOT_CHANGED', statusCode: 409 });
+	});
+
+	it('returns an empty snapshot without issuing Account/get', async () => {
+		const fetchMock = vi.fn();
+		queueDomain(fetchMock);
+		fetchMock.mockResolvedValueOnce(response('x:Account/query', {
+			ids: [], position: 0, total: 0, queryState: 'empty-state',
+		}, 'c3'));
+
+		await expect(makeClient(fetchMock).listDomainPrincipals(DOMAIN.name)).resolves.toEqual([]);
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+	});
+
 	it('supports the Bridge constructor and object-shaped ensure contract', async () => {
 		const fetchMock = vi.fn();
 		queueDomain(fetchMock);

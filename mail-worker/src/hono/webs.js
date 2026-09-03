@@ -22,6 +22,7 @@ import '../api/telegram-api'
 import '../api/oauth-api'
 import '../api/external-api'
 import '../api/raw-send-api'
+import '../api/provisioning-admin-api'
 import '../api/agent-api'
 import '../api/translation-api'
 export default app;

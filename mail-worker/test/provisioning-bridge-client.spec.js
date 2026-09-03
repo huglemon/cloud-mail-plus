@@ -2,6 +2,7 @@ import { createHash, createHmac } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+	MAX_SNAPSHOT_BYTES,
 	createProvisioningBridgeClient,
 	deliverProvisioningToBridge,
 } from '../src/service/provisioning-bridge-client.js';
@@ -40,6 +41,56 @@ function expectSignedRequest(init, method, path) {
 }
 
 describe('provisioning Bridge client', () => {
+	it('signs the real principal snapshot path and query with an empty body hash', async () => {
+		const fetchImpl = vi.fn(async () => jsonResponse({
+			principals: [
+				{ principalId: 'principal-1', email: 'OWNER@CHARCOALGO.COM' },
+				{ principalId: 'principal-2', email: 'two@charcoalgo.com' },
+			],
+		}));
+		const principals = await makeClient(fetchImpl).listPrincipals({ domain: 'CHARCOALGO.COM.' });
+
+		expect(principals).toEqual([
+			{ principalId: 'principal-1', email: 'owner@charcoalgo.com' },
+			{ principalId: 'principal-2', email: 'two@charcoalgo.com' },
+		]);
+		const [url, init] = fetchImpl.mock.calls[0];
+		const path = '/v1/principals?domain=charcoalgo.com';
+		const bodyHash = createHash('sha256').update('').digest('hex');
+		const canonical = ['GET', path, '1788400000', 'provisioning-nonce', bodyHash].join('\n');
+		expect(url).toBe(`${baseUrl}${path}`);
+		expect(init.method).toBe('GET');
+		expect(init.body).toBeUndefined();
+		expect(init.headers).toMatchObject({
+			'x-bridge-timestamp': '1788400000',
+			'x-bridge-nonce': 'provisioning-nonce',
+			'x-bridge-content-sha256': bodyHash,
+			'x-bridge-signature': createHmac('sha256', hmacSecret).update(canonical).digest('hex'),
+		});
+	});
+
+	it('rejects snapshot fields outside principalId/email and principals outside the requested domain', async () => {
+		await expect(makeClient(vi.fn(async () => jsonResponse({
+			principals: [{ principalId: 'principal-1', email: 'owner@charcoalgo.com', password: 'forbidden' }],
+		}))).listPrincipals({ domain: 'charcoalgo.com' }))
+			.rejects.toMatchObject({ code: 'BRIDGE_INVALID_RESPONSE', retryable: true });
+
+		await expect(makeClient(vi.fn(async () => jsonResponse({
+			principals: [{ principalId: 'principal-1', email: 'owner@example.com' }],
+		}))).listPrincipals({ domain: 'charcoalgo.com' }))
+			.rejects.toMatchObject({ code: 'BRIDGE_INVALID_RESPONSE', retryable: true });
+	});
+
+	it('rejects oversized principal snapshots before parsing them', async () => {
+		const response = new Response('{"principals":[]}', {
+			status: 200,
+			headers: { 'content-length': String(MAX_SNAPSHOT_BYTES + 1) },
+		});
+		await expect(makeClient(vi.fn(async () => response))
+			.listPrincipals({ domain: 'charcoalgo.com' }))
+			.rejects.toMatchObject({ code: 'BRIDGE_RESPONSE_TOO_LARGE', retryable: true });
+	});
+
 	it('signs ensure and discards the one-time password immediately', async () => {
 		const fetchImpl = vi.fn(async () => jsonResponse({
 			duplicate: false,

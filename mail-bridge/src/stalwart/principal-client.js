@@ -4,6 +4,7 @@ const CORE_CAPABILITY = 'urn:ietf:params:jmap:core';
 const STALWART_CAPABILITY = 'urn:stalwart:jmap';
 const PASSWORD_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 const MIN_PASSWORD_LENGTH = 20;
+const PRINCIPAL_SNAPSHOT_PAGE_SIZE = 100;
 
 export class PrincipalClientError extends Error {
 	constructor(code, message, { statusCode = 502, cause, details } = {}) {
@@ -138,6 +139,97 @@ export class StalwartPrincipalClient {
 		const mailbox = normalizeMailbox(emailAddress);
 		const domain = await this.requireDomain(mailbox.domain);
 		return this.#findAccountInDomain(mailbox, domain);
+	}
+
+	async listDomainPrincipals(domainName, { pageSize = PRINCIPAL_SNAPSHOT_PAGE_SIZE } = {}) {
+		const name = normalizeDomain(domainName);
+		if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 1_000) {
+			throw new RangeError('pageSize must be an integer between 1 and 1000');
+		}
+		const domain = await this.requireDomain(name);
+		const principals = [];
+		const seenIds = new Set();
+		let position = 0;
+		let expectedTotal = null;
+		let expectedQueryState = null;
+
+		do {
+			const page = await this.#queryPage('x:Account/query', {
+				filter: { '@type': 'User', domainId: domain.id },
+				position,
+				limit: pageSize,
+				calculateTotal: true,
+			});
+			if (page.position !== position) {
+				throw new PrincipalClientError(
+					'JMAP_PROTOCOL_ERROR',
+					'x:Account/query returned an unexpected page position',
+				);
+			}
+			if (expectedTotal === null) expectedTotal = page.total;
+			else if (page.total !== expectedTotal) {
+				throw new PrincipalClientError(
+					'PRINCIPAL_SNAPSHOT_CHANGED',
+					'Stalwart account total changed while reading the snapshot',
+					{ statusCode: 409 },
+				);
+			}
+			if (expectedQueryState === null) expectedQueryState = page.queryState;
+			else if (page.queryState !== expectedQueryState) {
+				throw new PrincipalClientError(
+					'PRINCIPAL_SNAPSHOT_CHANGED',
+					'Stalwart account query changed while reading the snapshot',
+					{ statusCode: 409 },
+				);
+			}
+			if (page.ids.length === 0 && position < expectedTotal) {
+				throw new PrincipalClientError(
+					'JMAP_PROTOCOL_ERROR',
+					'x:Account/query returned an incomplete page',
+				);
+			}
+
+			for (const id of page.ids) {
+				if (seenIds.has(id)) {
+					throw new PrincipalClientError(
+						'JMAP_PROTOCOL_ERROR',
+						'x:Account/query returned a duplicate principal id',
+					);
+				}
+				seenIds.add(id);
+			}
+
+			if (page.ids.length > 0) {
+				const accounts = await this.#get(
+					'x:Account/get',
+					page.ids,
+					['id', '@type', 'name', 'domainId', 'emailAddress'],
+				);
+				const accountsById = new Map(accounts.map((account) => [account?.id, account]));
+				if (accountsById.size !== page.ids.length
+					|| page.ids.some((id) => !accountsById.has(id))) {
+					throw new PrincipalClientError(
+						'JMAP_PROTOCOL_ERROR',
+						'x:Account/get omitted a queried principal',
+					);
+				}
+				for (const id of page.ids) {
+					principals.push(snapshotPrincipal(accountsById.get(id), domain, name));
+				}
+			}
+
+			position += page.ids.length;
+			if (position > expectedTotal) {
+				throw new PrincipalClientError(
+					'JMAP_PROTOCOL_ERROR',
+					'x:Account/query returned more ids than its total',
+				);
+			}
+		} while (position < expectedTotal);
+
+		return principals.sort((left, right) => (
+			left.email.localeCompare(right.email) || left.principalId.localeCompare(right.principalId)
+		));
 	}
 
 	async getAccount(principalId, { allowMissing = false } = {}) {
@@ -300,6 +392,28 @@ export class StalwartPrincipalClient {
 		return result.ids;
 	}
 
+	async #queryPage(methodName, arguments_) {
+		const { result } = await this.#call(methodName, arguments_);
+		if (!Array.isArray(result.ids) || result.ids.some((id) => typeof id !== 'string' || !id)) {
+			throw new PrincipalClientError('JMAP_PROTOCOL_ERROR', `${methodName} returned invalid ids`);
+		}
+		if (!Number.isInteger(result.position) || result.position < 0) {
+			throw new PrincipalClientError('JMAP_PROTOCOL_ERROR', `${methodName} returned an invalid position`);
+		}
+		if (!Number.isInteger(result.total) || result.total < 0) {
+			throw new PrincipalClientError('JMAP_PROTOCOL_ERROR', `${methodName} returned an invalid total`);
+		}
+		if (typeof result.queryState !== 'string' || !result.queryState) {
+			throw new PrincipalClientError('JMAP_PROTOCOL_ERROR', `${methodName} returned an invalid queryState`);
+		}
+		return {
+			ids: result.ids,
+			position: result.position,
+			total: result.total,
+			queryState: result.queryState,
+		};
+	}
+
 	async #get(methodName, ids, properties) {
 		const { result } = await this.#call(methodName, { ids, properties });
 		if (!Array.isArray(result.list)) {
@@ -375,13 +489,56 @@ export class StalwartPrincipalClient {
 	}
 }
 
-function normalizeDomain(value) {
+export function normalizeDomain(value) {
 	if (typeof value !== 'string') throw new TypeError('domain must be a string');
 	const domain = value.trim().toLowerCase();
-	if (!domain || domain.length > 253 || !domain.includes('.') || /[\s@]/.test(domain)) {
+	const labels = domain.split('.');
+	if (
+		!domain
+		|| domain.length > 253
+		|| labels.length < 2
+		|| labels.some((label) => (
+			label.length > 63
+			|| !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label)
+		))
+	) {
 		throw new TypeError('domain is invalid');
 	}
 	return domain;
+}
+
+function snapshotPrincipal(account, domain, domainName) {
+	if (
+		!isPlainObject(account)
+		|| typeof account.id !== 'string'
+		|| !account.id
+		|| account['@type'] !== 'User'
+		|| account.domainId !== domain.id
+		|| typeof account.name !== 'string'
+		|| !account.name
+	) {
+		throw new PrincipalClientError(
+			'JMAP_PROTOCOL_ERROR',
+			'x:Account/get returned an invalid User principal',
+		);
+	}
+	let mailbox;
+	try {
+		mailbox = normalizeMailbox(account.emailAddress || `${account.name}@${domainName}`);
+	} catch (cause) {
+		throw new PrincipalClientError(
+			'JMAP_PROTOCOL_ERROR',
+			'x:Account/get returned an invalid principal email',
+			{ cause },
+		);
+	}
+	if (mailbox.domain !== domainName) {
+		throw new PrincipalClientError(
+			'JMAP_PROTOCOL_ERROR',
+			'x:Account/get returned a principal outside the requested domain',
+		);
+	}
+	return Object.freeze({ principalId: account.id, email: mailbox.email });
 }
 
 function ensureTrailingSlash(url) {

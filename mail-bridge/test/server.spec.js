@@ -19,6 +19,7 @@ function authHeaders({ method, path, body, nonce = 'nonce-1' }) {
 function fixture() {
 	const principalClient = {
 		ready: vi.fn(),
+		listDomainPrincipals: vi.fn().mockResolvedValue([]),
 		ensure: vi.fn().mockResolvedValue({ principalId: 'p1', created: true }),
 		rotatePassword: vi.fn(),
 		suspend: vi.fn(),
@@ -64,6 +65,71 @@ describe('Mail Bridge HTTP server', () => {
 			email: 'owner@charcoalgo.com',
 			idempotencyKey: 'job-1',
 		});
+		await app.close();
+	});
+
+	it('returns a no-store, password-free principal snapshot for the signed path and query', async () => {
+		const { app, principalClient } = fixture();
+		principalClient.listDomainPrincipals.mockResolvedValue([{
+			principalId: 'p1',
+			email: 'owner@charcoalgo.com',
+			credentials: { 0: { secret: 'must-not-leak' } },
+			permissions: { authenticate: true },
+		}]);
+		const path = '/v1/principals?domain=CharcoalGo.com';
+		const body = Buffer.alloc(0);
+		const response = await app.inject({
+			method: 'GET',
+			url: path,
+			headers: authHeaders({ method: 'GET', path, body, nonce: 'snapshot-1' }),
+		});
+
+		expect(response.statusCode).toBe(200);
+		expect(response.headers['cache-control']).toBe('no-store');
+		expect(response.json()).toEqual({
+			principals: [{ principalId: 'p1', email: 'owner@charcoalgo.com' }],
+		});
+		expect(response.body).not.toContain('secret');
+		expect(response.body).not.toContain('permissions');
+		expect(principalClient.listDomainPrincipals).toHaveBeenCalledWith('charcoalgo.com');
+		await app.close();
+	});
+
+	it('rejects invalid or unsigned principal snapshot requests', async () => {
+		const { app, principalClient } = fixture();
+		const invalidPath = '/v1/principals?domain=-bad.example';
+		const invalid = await app.inject({
+			method: 'GET',
+			url: invalidPath,
+			headers: authHeaders({
+				method: 'GET', path: invalidPath, body: Buffer.alloc(0), nonce: 'snapshot-invalid',
+			}),
+		});
+		const unsigned = await app.inject({
+			method: 'GET', url: '/v1/principals?domain=charcoalgo.com',
+		});
+
+		expect(invalid.statusCode).toBe(400);
+		expect(invalid.headers['cache-control']).toBe('no-store');
+		expect(invalid.json()).toMatchObject({ error: 'INVALID_DOMAIN' });
+		expect(unsigned.statusCode).toBe(400);
+		expect(principalClient.listDomainPrincipals).not.toHaveBeenCalled();
+		await app.close();
+	});
+
+	it('binds the principal snapshot HMAC to the exact query string', async () => {
+		const { app, principalClient } = fixture();
+		const signedPath = '/v1/principals?domain=other.example';
+		const response = await app.inject({
+			method: 'GET',
+			url: '/v1/principals?domain=charcoalgo.com',
+			headers: authHeaders({
+				method: 'GET', path: signedPath, body: Buffer.alloc(0), nonce: 'snapshot-tampered',
+			}),
+		});
+
+		expect(response.statusCode).toBe(401);
+		expect(principalClient.listDomainPrincipals).not.toHaveBeenCalled();
 		await app.close();
 	});
 
