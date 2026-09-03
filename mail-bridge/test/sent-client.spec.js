@@ -77,7 +77,9 @@ describe('Stalwart Sent append', () => {
 			getMailboxLock: vi.fn().mockResolvedValue({ release: vi.fn() }),
 			search: vi.fn()
 				.mockResolvedValueOnce([])
+				.mockResolvedValueOnce([])
 				.mockResolvedValueOnce([88]),
+			fetch: vi.fn(async function* () {}),
 			messageMove: vi.fn().mockResolvedValue(true),
 			logout: vi.fn(),
 		};

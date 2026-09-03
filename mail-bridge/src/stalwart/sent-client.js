@@ -8,6 +8,25 @@ function appendFingerprint(rawMime, account) {
 	return createHash('sha256').update(rawMime).update('\0').update(account).digest('hex');
 }
 
+async function searchMarker(client, marker) {
+	const criteria = { header: { [IDEMPOTENCY_HEADER]: marker } };
+	const indexed = await client.search(criteria, { uid: true });
+	if (indexed.length > 0) return indexed;
+
+	// Stalwart may not index custom headers immediately. Scan only recent headers
+	// so reconciliation remains bounded without trusting the spam folder state.
+	const allUids = await client.search({ all: true }, { uid: true });
+	const recentUids = allUids.slice(-50);
+	const matches = [];
+	for await (const message of client.fetch(recentUids, { uid: true, source: true })) {
+		const source = message.source?.toString('utf8') ?? '';
+		if (new RegExp(`^${IDEMPOTENCY_HEADER}:\\s*${marker}\\s*$`, 'im').test(source)) {
+			matches.push(message.uid);
+		}
+	}
+	return matches;
+}
+
 export class SentClient {
 	constructor({ host, port, impersonator, password, ledger, clientFactory } = {}) {
 		if (!host || !impersonator || !password) throw new TypeError('IMAP connection credentials are required');
@@ -108,9 +127,7 @@ export class SentClient {
 				mailboxPath = mailboxes.find(({ specialUse }) => specialUse === '\\Sent')?.path ?? 'Sent';
 			}
 			lock = await client.getMailboxLock(mailboxPath);
-			const uids = await client.search({
-				header: { [IDEMPOTENCY_HEADER]: markerForKey(idempotencyKey) },
-			}, { uid: true });
+			const uids = await searchMarker(client, markerForKey(idempotencyKey));
 			return { found: uids.length > 0, uid: uids.at(-1) ?? null, mailbox: mailboxPath };
 		} finally {
 			lock?.release();
@@ -130,12 +147,12 @@ export class SentClient {
 			const mailboxes = await client.list();
 			const inboxPath = mailboxes.find(({ specialUse }) => specialUse === '\\Inbox')?.path ?? 'INBOX';
 			const junkPath = mailboxes.find(({ specialUse }) => specialUse === '\\Junk')?.path ?? 'Junk';
-			const criteria = { header: { [IDEMPOTENCY_HEADER]: markerForKey(idempotencyKey) } };
+			const marker = markerForKey(idempotencyKey);
 
 			for (let attempt = 0; attempt < attempts; attempt += 1) {
 				lock = await client.getMailboxLock(inboxPath);
 				try {
-					const inboxUids = await client.search(criteria, { uid: true });
+					const inboxUids = await searchMarker(client, marker);
 					if (inboxUids.length > 0) {
 						return { found: true, uid: inboxUids.at(-1), mailbox: inboxPath, moved: false };
 					}
@@ -146,7 +163,7 @@ export class SentClient {
 
 				lock = await client.getMailboxLock(junkPath);
 				try {
-					const junkUids = await client.search(criteria, { uid: true });
+					const junkUids = await searchMarker(client, marker);
 					if (junkUids.length > 0) {
 						const uid = junkUids.at(-1);
 						await client.messageMove(uid, inboxPath, { uid: true });
