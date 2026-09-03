@@ -10,6 +10,9 @@
                  @click="changeAccount(item)">
           <div class="account">
             {{ item.email }}
+            <el-tag v-if="item.mailAccessStatus" class="mail-status" size="small" effect="plain">
+              {{ mailStatusLabel(item.mailAccessStatus) }}
+            </el-tag>
           </div>
           <div class="opt">
             <div class="send-email" @click.stop>
@@ -24,6 +27,7 @@
                 <Icon icon="fluent:settings-24-filled" width="21" height="21" color="#909399"/>
                 <template #dropdown>
                   <el-dropdown-menu>
+                    <el-dropdown-item @click="openMailClient(item)">{{ $t('mailClientSettings') }}</el-dropdown-item>
                     <el-dropdown-item v-if="hasPerm('email:send')" @click="openSetName(item)">{{ $t('rename') }}</el-dropdown-item>
                     <el-dropdown-item v-if="item.accountId !== userStore.user.account.accountId" @click="setAsTop(item, index)">{{ $t('pin') }}</el-dropdown-item>
                     <el-dropdown-item v-if="item.accountId !== userStore.user.account.accountId && hasPerm('account:delete')"
@@ -123,6 +127,13 @@
         </el-button>
       </div>
     </el-dialog>
+    <MailClientSetupDialog
+        v-model="mailSetupShow"
+        :setup="mailSetup"
+        :rotating="mailPasswordLoading"
+        @rotate="rotateClientPassword"
+        @clear-sensitive="clearMailPassword"
+    />
   </div>
 </template>
 <script setup>
@@ -134,8 +145,11 @@ import {
   accountDelete,
   accountSetName,
   accountSetAllReceive,
-  accountSetAsTop
+  accountSetAsTop,
+  getMailAccess,
+  rotateMailPassword
 } from "@/request/account.js";
+import MailClientSetupDialog from '@/components/MailClientSetupDialog.vue'
 import {sleep} from "@/utils/time-utils.js"
 import {isEmail} from "@/utils/verify-utils.js";
 import {useSettingStore} from "@/store/setting.js";
@@ -161,6 +175,9 @@ const followLoading = ref(false);
 const verifyShow = ref(false)
 const setNameShow = ref(false)
 const setNameLoading = ref(false)
+const mailSetupShow = ref(false)
+const mailPasswordLoading = ref(false)
+const mailSetup = reactive({ email: '', password: '', status: '', canRotate: false, imap: {}, smtp: {} })
 const accountName = ref(null)
 const addRef = ref({})
 const scrollbarRef = ref({})
@@ -170,6 +187,8 @@ const botJsError = ref(false)
 let verifyToken = ''
 let verifyErrorCount = 0
 let first = true
+let mailSetupRequestId = 0
+let mailPasswordRequestId = 0
 const addForm = reactive({
   email: '',
   suffix: settingStore.domainList[0]
@@ -287,7 +306,67 @@ function setAllReceive(account) {
 
 
 function showNullSetting(item) {
-  return !hasPerm('email:send') && !(item.accountId !== userStore.user.account.accountId && hasPerm('account:delete'))
+  return false
+}
+
+function mailStatusLabel(status) {
+  const key = ({
+    AVAILABLE: 'mailStatusAvailable',
+    CONFIGURING: 'mailStatusConfiguring',
+    RETRYING: 'mailStatusRetrying',
+    FAILED: 'mailStatusFailed',
+    DISABLED: 'mailStatusDisabled'
+  })[status]
+  return key ? t(key) : status
+}
+
+async function openMailClient(accountItem) {
+  const requestId = ++mailSetupRequestId
+  ++mailPasswordRequestId
+  const access = await getMailAccess(accountItem.accountId)
+  if (requestId !== mailSetupRequestId) return
+  Object.assign(mailSetup, access, { password: '' })
+  accountItem.mailAccessStatus = access.status
+  mailSetupShow.value = true
+  refreshMailAccessUntilReady(accountItem, requestId, 30)
+}
+
+function refreshMailAccessUntilReady(accountItem, requestId, attemptsLeft) {
+  if (!mailSetupShow.value || requestId !== mailSetupRequestId || attemptsLeft <= 0) return
+  if (!['CONFIGURING', 'RETRYING'].includes(mailSetup.status)) return
+  setTimeout(async () => {
+    if (!mailSetupShow.value || requestId !== mailSetupRequestId) return
+    try {
+      const access = await getMailAccess(accountItem.accountId)
+      if (!mailSetupShow.value || requestId !== mailSetupRequestId) return
+      Object.assign(mailSetup, access, { password: '' })
+      accountItem.mailAccessStatus = access.status
+      refreshMailAccessUntilReady(accountItem, requestId, attemptsLeft - 1)
+    } catch {
+      refreshMailAccessUntilReady(accountItem, requestId, attemptsLeft - 1)
+    }
+  }, 2000)
+}
+
+async function rotateClientPassword() {
+  if (!mailSetup.accountId || mailPasswordLoading.value) return
+  const accountId = mailSetup.accountId
+  const requestId = ++mailPasswordRequestId
+  mailPasswordLoading.value = true
+  try {
+    const access = await rotateMailPassword(accountId)
+    if (requestId !== mailPasswordRequestId || !mailSetupShow.value || mailSetup.accountId !== accountId) return
+    Object.assign(mailSetup, access)
+  } finally {
+    if (requestId === mailPasswordRequestId) mailPasswordLoading.value = false
+  }
+}
+
+function clearMailPassword() {
+  ++mailSetupRequestId
+  ++mailPasswordRequestId
+  mailPasswordLoading.value = false
+  mailSetup.password = ''
 }
 
 function itemBg(accountId) {
@@ -473,10 +552,12 @@ function submit() {
   }
 
   addLoading.value = true
-  accountAdd(addForm.email + addForm.suffix, verifyToken).then(account => {
+  accountAdd(addForm.email + addForm.suffix, verifyToken).then(lifecycle => {
+	const account = lifecycle.account
     addLoading.value = false
     showAdd.value = false
     addForm.email = ''
+    account.mailAccessStatus = 'CONFIGURING'
     accounts.push(account)
     verifyToken = ''
     settingStore.settings.addVerifyOpen = account.addVerifyOpen
@@ -487,6 +568,7 @@ function submit() {
     })
     verifyShow.value = false
     userStore.refreshUserInfo()
+    openMailClient(account)
   }).catch(res => {
     if (res.code === 400) {
       verifyToken = ''

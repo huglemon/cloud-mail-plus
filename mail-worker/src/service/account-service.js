@@ -4,7 +4,8 @@ import emailUtils from '../utils/email-utils';
 import userService from './user-service';
 import orm from '../entity/orm';
 import account from '../entity/account';
-import { and, asc, eq, gt, inArray, count, sql, ne, or, lt, desc } from 'drizzle-orm';
+import mailPrincipalLink from '../entity/mail-principal-link';
+import { and, asc, eq, gt, inArray, count, sql, ne, or, lt, desc, getTableColumns } from 'drizzle-orm';
 import {accountConst, isDel, settingConst} from '../const/entity-const';
 import settingService from './setting-service';
 import turnstileService from './turnstile-service';
@@ -144,7 +145,23 @@ const accountService = {
 			lastSort = 9999999999;
 		}
 
-		return orm(c).select().from(account).where(
+		return orm(c).select({
+			...getTableColumns(account),
+			mailAccessStatus: sql`CASE ${mailPrincipalLink.actualState}
+				WHEN 'ACTIVE' THEN 'AVAILABLE'
+				WHEN 'PENDING' THEN 'CONFIGURING'
+				WHEN 'PROVISIONING' THEN 'CONFIGURING'
+				WHEN 'SUSPEND_PENDING' THEN 'CONFIGURING'
+				WHEN 'RESUME_PENDING' THEN 'CONFIGURING'
+				WHEN 'RETRY_WAIT' THEN 'RETRYING'
+				WHEN 'SUSPENDED' THEN 'DISABLED'
+				WHEN 'DELETE_PENDING' THEN 'DISABLED'
+				WHEN 'DELETING' THEN 'DISABLED'
+				ELSE 'FAILED'
+			END`.mapWith(String),
+		}).from(account)
+			.leftJoin(mailPrincipalLink, eq(mailPrincipalLink.accountId, account.accountId))
+			.where(
 			and(
 				eq(account.userId, userId),
 				eq(account.isDel, isDel.NORMAL),

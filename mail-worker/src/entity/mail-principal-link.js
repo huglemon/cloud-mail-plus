@@ -8,6 +8,8 @@ export const mailPrincipalLink = sqliteTable('mail_principal_link', {
 	actualState: text('actual_state').notNull().default('UNMANAGED'),
 	generation: integer('generation').notNull().default(1),
 	credentialVersion: integer('credential_version').notNull().default(0),
+	rotationLockToken: text('rotation_lock_token'),
+	rotationLeaseUntil: text('rotation_lease_until'),
 	lastError: text('last_error').notNull().default(''),
 	retryAt: text('retry_at'),
 	createTime: text('create_time').notNull().default(sql`CURRENT_TIMESTAMP`),

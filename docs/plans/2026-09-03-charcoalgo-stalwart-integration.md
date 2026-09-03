@@ -423,7 +423,7 @@ git commit -m "feat(accounts): provision one Stalwart principal per mailbox"
 **Step 1: 写 API 失败测试**
 
 - `GET /account/:id/mail-access` 只返回状态和连接参数，不返回历史密码。
-- `POST /account/:id/rotate-mail-password` 仅邮箱所有者或授权管理员可用。
+- `POST /account/:id/rotate-mail-password` 仅邮箱所有者可用；管理员只可查看状态，不能获取或轮换用户密码。
 - 响应中的新密码只出现一次，后续 GET 不可恢复。
 - 非所有者 403；错误和日志脱敏。
 
@@ -438,7 +438,7 @@ SMTP: mailbox.inwindoverseas.com / 465 / SSL-TLS
 密码: 仅本次可见
 ```
 
-关闭前要求用户勾选“已保存”；不提供再次查看，只提供重新生成。管理员创建用户时默认用一次性 setup link 交给最终用户，避免长期暴露密码给管理员。
+关闭前要求用户勾选“已保存”；不提供再次查看，只提供重新生成。管理员创建用户后只交付 Cloud Mail 登录信息；最终用户登录后自行生成一次性客户端密码。管理员不生成、不查看用户的邮箱协议密码，避免引入可被管理员截获的 bearer setup link。
 
 **Step 3: 预留 App Password 入口**
 
@@ -451,7 +451,7 @@ cd mail-worker && pnpm vitest run test/mail-access-api.spec.js
 cd ../mail-vue && pnpm build
 ```
 
-手工验证浏览器刷新、返回、网络面板、前端日志均无法找回已关闭的明文密码。
+手工验证浏览器刷新、返回、持久化存储和前端日志均无法找回已关闭的明文密码。开发者工具在请求发生时可能捕获该次明文响应，这是浏览器传输链路的固有限制。
 
 **Step 5: Commit**
 

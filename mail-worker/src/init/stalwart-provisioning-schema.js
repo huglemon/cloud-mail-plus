@@ -23,6 +23,8 @@ const STALWART_PROVISIONING_DDL = [
 			CHECK (generation > 0),
 		credential_version INTEGER NOT NULL DEFAULT 0
 			CHECK (credential_version >= 0),
+		rotation_lock_token TEXT,
+		rotation_lease_until TEXT,
 		last_error TEXT NOT NULL DEFAULT '',
 		retry_at TEXT,
 		create_time TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -91,6 +93,14 @@ export async function migrateStalwartProvisioning(db) {
 	}
 	if (!columns.has('lease_until')) {
 		await db.prepare('ALTER TABLE provisioning_job ADD COLUMN lease_until TEXT').run();
+	}
+	const principalInfo = await db.prepare('PRAGMA table_info(mail_principal_link)').all();
+	const principalColumns = new Set((principalInfo.results || []).map(({ name }) => name));
+	if (!principalColumns.has('rotation_lock_token')) {
+		await db.prepare('ALTER TABLE mail_principal_link ADD COLUMN rotation_lock_token TEXT').run();
+	}
+	if (!principalColumns.has('rotation_lease_until')) {
+		await db.prepare('ALTER TABLE mail_principal_link ADD COLUMN rotation_lease_until TEXT').run();
 	}
 }
 

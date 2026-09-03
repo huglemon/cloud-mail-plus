@@ -23,3 +23,11 @@ export function accountSetAllReceive(accountId) {
 export function accountSetAsTop(accountId) {
     return http.put('/account/setAsTop', {accountId})
 }
+
+export function getMailAccess(accountId) {
+    return http.get(`/account/${accountId}/mail-access`, { noRetry: true })
+}
+
+export function rotateMailPassword(accountId) {
+    return http.post(`/account/${accountId}/rotate-mail-password`, null, { noRetry: true })
+}

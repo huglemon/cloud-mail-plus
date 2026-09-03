@@ -129,6 +129,27 @@ function validateSuccess(value, action) {
 	return result;
 }
 
+function validateRotationSuccess(value, expectedPrincipalId) {
+	if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.duplicate !== 'boolean') {
+		throw new RetryableBridgeError('BRIDGE_INVALID_RESPONSE');
+	}
+	const principalId = safePrincipalId(value.principalId);
+	if (!principalId || principalId !== expectedPrincipalId) {
+		throw new RetryableBridgeError('BRIDGE_CREDENTIAL_UNKNOWN');
+	}
+	if (
+		value.duplicate
+		|| value.credentialState !== 'ISSUED'
+		|| typeof value.password !== 'string'
+		|| value.password.length < 20
+		|| /[\r\n]/.test(value.password)
+	) {
+		// Bridge 重放和不确定结果都会脱敏，绝不能把它们伪装成轮换成功。
+		throw new RetryableBridgeError('BRIDGE_CREDENTIAL_UNKNOWN');
+	}
+	return { duplicate: false, principalId, password: value.password };
+}
+
 export function createProvisioningBridgeClient({
 	baseUrl,
 	hmacSecret,
@@ -208,6 +229,71 @@ export function createProvisioningBridgeClient({
 				clearTimeout(timer);
 			}
 		},
+		async rotatePassword(input) {
+			const principalId = requireString(input?.principalId, 'principalId');
+			const generation = normalizePositiveInteger(input?.generation, 'generation');
+			const idempotencyKey = requireString(input?.idempotencyKey, 'idempotencyKey');
+			const method = 'POST';
+			const path = `/v1/principals/${encodeURIComponent(principalId)}/rotate-password`;
+			const body = JSON.stringify({ generation, idempotencyKey });
+			const bodyBytes = encoder.encode(body);
+			const timestampValue = Number(now());
+			if (!Number.isFinite(timestampValue)) throw new TypeError('now must return a finite timestamp');
+			const timestamp = String(Math.floor(timestampValue / 1_000));
+			const nonce = requireString(randomUUID(), 'nonce');
+			const bodyHash = await sha256Hex(bodyBytes);
+			const canonical = [method, path, timestamp, nonce, bodyHash].join('\n');
+			const signature = await hmacSha256Hex(secret, canonical);
+			const controller = new AbortController();
+			const timer = setTimeout(() => controller.abort(), requestTimeoutMs);
+
+			try {
+				const response = await fetchImpl(`${normalizedBaseUrl}${path}`, {
+					method,
+					redirect: 'manual',
+					headers: {
+						'content-type': 'application/json',
+						'x-bridge-timestamp': timestamp,
+						'x-bridge-nonce': nonce,
+						'x-bridge-content-sha256': bodyHash,
+						'x-bridge-signature': signature,
+					},
+					body,
+					signal: controller.signal,
+				});
+				if (!response.ok) {
+					const metadata = await responseMetadata(response);
+					const details = { status: response.status, requestId: metadata.requestId };
+					const code = metadata.code || `BRIDGE_HTTP_${response.status}`;
+					if (
+						response.status === 408
+						|| response.status === 429
+						|| response.status >= 500
+						|| (response.status === 409 && code === 'OPERATION_IN_PROGRESS')
+					) {
+						throw new RetryableBridgeError(code, undefined, details);
+					}
+					throw new PermanentBridgeError(code, undefined, details);
+				}
+				try {
+					return validateRotationSuccess(await response.json(), principalId);
+				} catch (error) {
+					if (error instanceof BridgeRequestError) throw error;
+					if (controller.signal.aborted || error?.name === 'AbortError') {
+						throw new RetryableBridgeError('BRIDGE_TIMEOUT');
+					}
+					throw new RetryableBridgeError('BRIDGE_INVALID_RESPONSE');
+				}
+			} catch (error) {
+				if (error instanceof BridgeRequestError) throw error;
+				if (controller.signal.aborted || error?.name === 'AbortError') {
+					throw new RetryableBridgeError('BRIDGE_TIMEOUT');
+				}
+				throw new RetryableBridgeError('BRIDGE_NETWORK_ERROR');
+			} finally {
+				clearTimeout(timer);
+			}
+		},
 	});
 }
 
@@ -229,9 +315,19 @@ export async function deliverProvisioningToBridge(env, input) {
 	return await client.execute(input);
 }
 
+export async function rotateMailboxPassword(env, input) {
+	const client = createProvisioningBridgeClient({
+		baseUrl: env?.MAIL_BRIDGE_URL,
+		hmacSecret: env?.MAIL_BRIDGE_HMAC_KEY,
+		timeoutMs: env?.MAIL_BRIDGE_TIMEOUT_MS || DEFAULT_TIMEOUT_MS,
+	});
+	return await client.rotatePassword(input);
+}
+
 export { DEFAULT_TIMEOUT_MS };
 
 export default {
 	createProvisioningBridgeClient,
 	deliverProvisioningToBridge,
+	rotateMailboxPassword,
 };

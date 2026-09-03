@@ -6,6 +6,8 @@ import provisioningJobService, {
 	recordProvisioningPermanentFailure,
 	recordProvisioningSuccess,
 } from './provisioning-job-service';
+import BizError from '../error/biz-error';
+import { rotateMailboxPassword } from './provisioning-bridge-client';
 
 const ACTION_DESIRED_STATE = {
 	CREATE: 'PENDING',
@@ -41,6 +43,179 @@ function normalizeAction(action) {
 
 function makeJobId() {
 	return crypto.randomUUID();
+}
+
+const ACCESS_STATUS = {
+	ACTIVE: 'AVAILABLE',
+	PENDING: 'CONFIGURING',
+	PROVISIONING: 'CONFIGURING',
+	SUSPEND_PENDING: 'CONFIGURING',
+	RESUME_PENDING: 'CONFIGURING',
+	RETRY_WAIT: 'RETRYING',
+	FAILED_MANUAL: 'FAILED',
+	UNMANAGED: 'FAILED',
+	SUSPENDED: 'DISABLED',
+	DELETE_PENDING: 'DISABLED',
+	DELETING: 'DISABLED',
+};
+
+function protocolSettings(env) {
+	const host = String(env?.MAIL_PROTOCOL_HOST || 'mailbox.inwindoverseas.com').trim();
+	const imapsPort = Number(env?.MAIL_PROTOCOL_IMAPS_PORT || 993);
+	const smtpsPort = Number(env?.MAIL_PROTOCOL_SMTPS_PORT || 465);
+	return {
+		imap: { host, port: imapsPort, security: 'SSL_TLS' },
+		smtp: { host, port: smtpsPort, security: 'SSL_TLS' },
+		accountManagerUrl: String(env?.MAIL_ACCOUNT_MANAGER_URL || `https://${host}`).trim(),
+	};
+}
+
+function bridgeTimeoutMs(env) {
+	const configured = Number(env?.MAIL_BRIDGE_TIMEOUT_MS);
+	return Number.isFinite(configured) && configured > 0 ? configured : 20_000;
+}
+
+async function selectMailAccessRow(db, accountId) {
+	return await db.prepare(`
+		SELECT a.account_id, a.email, a.user_id, a.is_del,
+			p.stalwart_principal_id, p.desired_state, p.actual_state,
+			p.generation, p.credential_version,
+			p.rotation_lock_token, p.rotation_lease_until
+		FROM account a
+		LEFT JOIN mail_principal_link p ON p.account_id = a.account_id
+		WHERE a.account_id = ?
+	`).bind(accountId).first();
+}
+
+function authorizeMailAccess(c, row, userId, { rotate = false } = {}) {
+	if (!row || Number(row.is_del) !== 0 || row.actual_state === 'DELETED') {
+		throw new BizError('Mailbox not found', 404);
+	}
+	const currentUser = c.get('user');
+	const isAdmin = String(currentUser?.email || '').toLowerCase()
+		=== String(c.env.admin || '').toLowerCase();
+	const isOwner = Number(row.user_id) === Number(userId);
+	if (!isOwner && !isAdmin) throw new BizError('Mailbox access denied', 403);
+	if (rotate && (!isOwner || isAdmin)) {
+		throw new BizError('Administrators cannot view user mailbox passwords', 403);
+	}
+	return { isAdmin, isOwner };
+}
+
+function mailAccessView(c, row, auth) {
+	const status = ACCESS_STATUS[row.actual_state] || 'FAILED';
+	return {
+		accountId: Number(row.account_id),
+		email: row.email,
+		status,
+		canRotate: auth.isOwner && !auth.isAdmin && status === 'AVAILABLE',
+		credentialVersion: Number(row.credential_version || 0),
+		...protocolSettings(c.env),
+	};
+}
+
+export async function getMailAccess(c, { accountId, userId }) {
+	const normalizedAccountId = normalizePositiveInteger(accountId, 'accountId');
+	const row = await selectMailAccessRow(c.env.db, normalizedAccountId);
+	const auth = authorizeMailAccess(c, row, userId);
+	return mailAccessView(c, row, auth);
+}
+
+export async function rotateMailPassword(c, {
+	accountId,
+	userId,
+	deliver = rotateMailboxPassword,
+	randomUUID = crypto.randomUUID.bind(crypto),
+} = {}) {
+	const normalizedAccountId = normalizePositiveInteger(accountId, 'accountId');
+	let row = await selectMailAccessRow(c.env.db, normalizedAccountId);
+	const auth = authorizeMailAccess(c, row, userId, { rotate: true });
+	if (
+		row.actual_state !== 'ACTIVE'
+		|| row.desired_state !== 'ACTIVE'
+		|| !row.stalwart_principal_id
+	) {
+		throw new BizError('Mailbox is not ready for password rotation', 409);
+	}
+
+	const lockToken = String(randomUUID());
+	const timeoutMs = bridgeTimeoutMs(c.env);
+	const leaseSeconds = Math.max(45, Math.ceil(timeoutMs / 1_000) + 15);
+	await c.env.db.prepare(`
+		UPDATE mail_principal_link
+		SET rotation_lock_token = ?,
+			rotation_lease_until = datetime('now', ?),
+			update_time = CURRENT_TIMESTAMP
+		WHERE account_id = ? AND generation = ?
+		  AND actual_state = 'ACTIVE' AND desired_state = 'ACTIVE'
+		  AND stalwart_principal_id = ?
+		  AND (
+			rotation_lock_token IS NULL
+			OR rotation_lease_until IS NULL
+			OR datetime(rotation_lease_until) <= datetime('now')
+		  )
+	`).bind(
+		lockToken,
+		`+${leaseSeconds} seconds`,
+		normalizedAccountId,
+		row.generation,
+		row.stalwart_principal_id,
+	).run();
+
+	row = await selectMailAccessRow(c.env.db, normalizedAccountId);
+	if (row?.rotation_lock_token !== lockToken) {
+		throw new BizError('Mailbox password rotation is already in progress', 409);
+	}
+
+	try {
+		const rotated = await deliver(c.env, {
+			principalId: row.stalwart_principal_id,
+			generation: Number(row.generation),
+			idempotencyKey: `credential:${normalizedAccountId}:${row.generation}:${lockToken}`,
+		});
+		if (!rotated || typeof rotated.password !== 'string' || !rotated.password) {
+			throw new BizError('Mailbox password result is unavailable; generate a new password', 502);
+		}
+
+		await c.env.db.prepare(`
+			UPDATE mail_principal_link
+			SET credential_version = credential_version + 1,
+				rotation_lock_token = NULL,
+				rotation_lease_until = NULL,
+				update_time = CURRENT_TIMESTAMP
+			WHERE account_id = ? AND generation = ?
+			  AND actual_state = 'ACTIVE' AND desired_state = 'ACTIVE'
+			  AND rotation_lock_token = ?
+		`).bind(normalizedAccountId, row.generation, lockToken).run();
+		const committed = await selectMailAccessRow(c.env.db, normalizedAccountId);
+		if (
+			committed?.rotation_lock_token !== null
+			|| Number(committed?.credential_version) !== Number(row.credential_version) + 1
+		) {
+			throw new BizError('Mailbox password state could not be confirmed', 502);
+		}
+
+		return {
+			...mailAccessView(c, committed, auth),
+			password: rotated.password,
+		};
+	} catch (error) {
+		if (error instanceof BizError) throw error;
+		// Bridge 超时或未知结果不能在同一次请求里自动重试。
+		throw new BizError('Mailbox password rotation result is unknown; generate a new password', 502);
+	} finally {
+		try {
+			await c.env.db.prepare(`
+				UPDATE mail_principal_link
+				SET rotation_lock_token = NULL, rotation_lease_until = NULL,
+					update_time = CURRENT_TIMESTAMP
+				WHERE account_id = ? AND rotation_lock_token = ?
+			`).bind(normalizedAccountId, lockToken).run();
+		} catch {
+			// 租约会自动过期；清理失败不能覆盖原始的脱敏响应语义。
+			console.error('[mail-access] rotation lease cleanup failed');
+		}
+	}
 }
 
 async function assertActiveAccount(db, accountId) {
@@ -223,6 +398,8 @@ const accountProvisioningService = {
 	recordProvisioningSuccess,
 	requestProvisioning,
 	restoreProvisioning,
+	getMailAccess,
+	rotateMailPassword,
 };
 
 export {
