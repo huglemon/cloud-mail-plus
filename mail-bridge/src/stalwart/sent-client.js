@@ -18,7 +18,7 @@ async function searchMarker(client, marker) {
 	const allUids = await client.search({ all: true }, { uid: true });
 	const recentUids = allUids.slice(-50);
 	const matches = [];
-	for await (const message of client.fetch(recentUids, { uid: true, source: true })) {
+	for await (const message of client.fetch(recentUids, { source: true }, { uid: true })) {
 		const source = message.source?.toString('utf8') ?? '';
 		if (new RegExp(`^${IDEMPOTENCY_HEADER}:\\s*${marker}\\s*$`, 'im').test(source)) {
 			matches.push(message.uid);
