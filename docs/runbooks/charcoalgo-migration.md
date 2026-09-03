@@ -127,7 +127,8 @@ node scripts/reconcile-charcoalgo.mjs \
 
 ## 执行顺序
 
-1. 导出 D1 并记录 Worker、Bridge、Stalwart 稳定版本。
+1. 按 `cloudflare-production-baseline.md` 导出 D1、记录 R2 生命周期状态，并完成
+   Stalwart data/config 的隔离恢复验证；记录 Worker、Bridge、Stalwart 稳定版本。
 2. 运行 dry-run，保存分类数量和 account ID，不保存敏感响应。
 3. 人工处理所有 `conflict`，确认 `orphan` 来源；不得直接删除 orphan。
 4. 创建 `stalwart-canary@charcoalgo.com`，完成入站、重复入站、大附件、
@@ -138,6 +139,9 @@ node scripts/reconcile-charcoalgo.mjs \
    验证后再处理下一个。
 7. 重跑 dry-run；目标是 `missing=0`、`conflict=0`，且所有 orphan 均有人工
    处置记录。
+
+迁移期间按 `observability.md` 记录入站、provisioning、出站、Queue/DLQ 和 VPS
+健康状态。任一账号未达到 `ACTIVE` 或收发验收失败时，不得继续下一批。
 
 迁移必须查询执行时 D1 数据，不能硬编码历史观察到的邮箱地址。
 

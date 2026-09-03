@@ -47,6 +47,29 @@ Fill this in the approved private operations record before release:
 - Tunnel ID and connector IDs: `<TUNNEL_AND_CONNECTOR_IDS>`
 - start time: `<TIMESTAMP>`
 
+## Pre-release backup and restore proof
+
+The release owner must record all backup references in the private operations
+record. Do not commit exported customer data or credentials.
+
+1. Export D1 immediately before applying the candidate schema. Validate that
+   the export is non-empty and can be opened by SQLite tooling in an isolated
+   temporary database.
+2. Record the R2 bucket's lifecycle/versioning state and object count. Do not
+   change retention during the release.
+3. Stop Stalwart only inside the approved maintenance window, archive both its
+   data and configuration mounts, and record archive SHA-256 values. Restore the
+   archive to an isolated directory/container and prove the restored instance
+   reaches healthy state before resuming the release.
+4. Export the Stalwart MTA route and outbound strategy objects before and after
+   the change. The direct Cloudflare relay must remain a disabled, reviewed
+   fallback object.
+5. Record the stable Worker version, Stalwart image digest, Bridge image digest,
+   Compose checksum, queue IDs, DLQ IDs, and Tunnel connector state.
+
+An archive existing on disk is not a recovery proof. Production rollout remains
+blocked until the isolated D1 and Stalwart restore checks pass.
+
 ## Rollback triggers
 
 Stop rollout and begin rollback when any of these occurs:
@@ -155,6 +178,8 @@ Run one controlled canary for each applicable path and record IDs privately:
 - [ ] D1 schema and R2 objects remain present.
 - [ ] MX snapshot matches the pre-release baseline exactly.
 - [ ] Stalwart port 25 and admin port 8080 remain closed publicly.
+- [ ] Bridge port 2525 remains private to the Docker network.
+- [ ] The disabled direct-relay snapshot can be applied without editing MX.
 
 ## Recovery and replay
 
