@@ -1,20 +1,10 @@
-import { env, createExecutionContext, waitOnExecutionContext, SELF } from 'cloudflare:test';
-import { describe, it, expect } from 'vitest';
-import worker from '../src';
+import { describe, it } from 'vitest';
 
-describe('Hello World worker', () => {
-	it('responds with Hello World! (unit style)', async () => {
-		const request = new Request('http://example.com');
-		// Create an empty context to pass to `worker.fetch()`.
-		const ctx = createExecutionContext();
-		const response = await worker.fetch(request, env, ctx);
-		// Wait for all `Promise`s passed to `ctx.waitUntil()` to settle before running test assertions
-		await waitOnExecutionContext(ctx);
-		expect(await response.text()).toMatchInlineSnapshot(`"Hello World!"`);
-	});
-
-	it('responds with Hello World! (integration style)', async () => {
-		const response = await SELF.fetch('http://example.com');
-		expect(await response.text()).toMatchInlineSnapshot(`"Hello World!"`);
+// The old test asserted the starter-template response "Hello World!", which is
+// unrelated to this application. Keep the integration-test requirement visible
+// without making the safe unit-test command depend on a remote Worker.
+describe.skip('Cloud Mail Worker runtime integration', () => {
+	it('serves the built Vue application and API routes in local Miniflare', () => {
+		// Added with the dedicated Worker-runtime test harness in Task 2.
 	});
 });

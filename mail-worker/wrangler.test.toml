@@ -1,0 +1,21 @@
+name = "cloud-mail-vitest"
+main = "src/index.js"
+compatibility_date = "2025-06-04"
+compatibility_flags = ["nodejs_compat"]
+
+# Vitest Workers Pool provisions these resources locally in an isolated
+# Miniflare runtime. These identifiers do not refer to remote resources.
+[[d1_databases]]
+binding = "db"
+database_name = "cloud-mail-vitest"
+database_id = "00000000-0000-0000-0000-000000000001"
+
+[[kv_namespaces]]
+binding = "kv"
+id = "00000000000000000000000000000001"
+
+[vars]
+orm_log = false
+domain = ["example.test"]
+admin = "admin@example.test"
+jwt_secret = "vitest-only-not-a-production-secret"

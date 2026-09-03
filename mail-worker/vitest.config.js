@@ -1,11 +1,11 @@
-import { defineWorkersConfig } from '@cloudflare/vitest-pool-workers/config';
+import { defineConfig } from 'vitest/config';
 
-export default defineWorkersConfig({
+// Unit and service tests run in Node so `pnpm test` is deterministic and never
+// contacts Cloudflare. Worker-runtime integration tests will use a separate
+// config after the Workers Vitest dependency is upgraded in a reviewed change.
+export default defineConfig({
 	test: {
-		poolOptions: {
-			workers: {
-				wrangler: { configPath: './wrangler.jsonc' },
-			},
-		},
+		pool: 'threads',
+		testTimeout: 10_000,
 	},
 });

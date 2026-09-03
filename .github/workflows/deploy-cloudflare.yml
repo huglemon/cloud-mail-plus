@@ -1,17 +1,105 @@
-name: 🚀 Deploy cloud-mail to Cloudflare Workers
+name: 🚀 Validate and deploy cloud-mail
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
     paths:
+      - ".github/workflows/deploy-cloudflare.yml"
+      - "mail-worker/**"
+      - "mail-vue/**"
+  pull_request:
+    paths:
+      - ".github/workflows/deploy-cloudflare.yml"
       - "mail-worker/**"
       - "mail-vue/**"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  Deploy-cloud-mail:
-    name: 🏗️ Build and Deploy
+  validate:
+    name: ✅ Validate build
     runs-on: ubuntu-latest
+
+    steps:
+      - name: 🚚 检出代码仓库 / Checkout repository
+        uses: actions/checkout@v4
+
+      - name: ⚙ 设置 pnpm / Set up pnpm
+        uses: pnpm/action-setup@v4.1.0
+        with:
+          version: latest
+
+      - name: ⚙ 设置 Node.js / Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+          cache-dependency-path: |
+            mail-worker/pnpm-lock.yaml
+            mail-vue/pnpm-lock.yaml
+
+      - name: 📦 安装 Worker 依赖 / Install Worker dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: ./mail-worker
+
+      - name: 📦 安装前端依赖 / Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: ./mail-vue
+
+      - name: 🧪 运行 Worker 单元测试 / Run Worker unit tests
+        run: pnpm test
+        working-directory: ./mail-worker
+
+      - name: 🏗️ 验证前端构建 / Validate frontend build
+        run: pnpm run build
+        working-directory: ./mail-vue
+
+      - name: 🧪 验证 Worker 构建 / Validate Worker build
+        run: pnpm wrangler deploy --dry-run --config wrangler.toml
+        working-directory: ./mail-worker
+
+      - name: 🔎 验证生产配置模板 / Validate production config template
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          CONFIG_FILE="wrangler-action.toml"
+          required_placeholders=(
+            NAME CUSTOM_DOMAIN DOMAIN ADMIN
+            D1_DATABASE_ID KV_NAMESPACE_ID R2_BUCKET_NAME
+          )
+
+          for placeholder in "${required_placeholders[@]}"; do
+            if ! grep -Fq "\${${placeholder}}" "$CONFIG_FILE"; then
+              echo "::error::Missing required placeholder: ${placeholder}"
+              exit 1
+            fi
+          done
+
+          grep -Fq 'compatibility_flags = ["nodejs_compat"]' "$CONFIG_FILE"
+          grep -Fq 'keep_vars = true' "$CONFIG_FILE"
+          grep -Fq '[[send_email]]' "$CONFIG_FILE"
+          grep -Fq 'name = "EMAIL"' "$CONFIG_FILE"
+
+          if grep -Fq '${JWT_SECRET}' "$CONFIG_FILE"; then
+            echo "::error::JWT secret must not be rendered into Wrangler [vars]."
+            exit 1
+          fi
+
+          echo "Production template contains all required deployment placeholders."
+        working-directory: ./mail-worker
+
+  deploy-production:
+    name: 🚀 Deploy production
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: validate
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: cloud-mail-production
+      cancel-in-progress: false
 
     env:
       NAME: ${{ secrets.NAME || vars.NAME || 'cloud-mail' }}
@@ -30,10 +118,6 @@ jobs:
       LINUXDO_CALLBACK_URL: ${{ secrets.LINUXDO_CALLBACK_URL || vars.LINUXDO_CALLBACK_URL }}
       LINUXDO_SWITCH: ${{ secrets.LINUXDO_SWITCH || vars.LINUXDO_SWITCH }}
 
-    outputs:
-      worker_url: ${{ steps.deploy.outputs.worker_url }}
-
-
     steps:
       - name: 🚚 检出代码仓库 / Checkout repository
         uses: actions/checkout@v4
@@ -46,212 +130,122 @@ jobs:
       - name: ⚙ 设置 Node.js / Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: "pnpm"
-          cache-dependency-path: "./mail-worker/pnpm-lock.yaml"
+          cache-dependency-path: |
+            mail-worker/pnpm-lock.yaml
+            mail-vue/pnpm-lock.yaml
 
       - name: 📦 安装依赖 / Install dependencies
         run: pnpm install --frozen-lockfile
         working-directory: ./mail-worker
 
-      - name: 📡 禁用 Wrangler 遥测 / Disable wrangler telemetry
-        working-directory: ./mail-worker
+      - name: 📡 禁用 Wrangler 遥测 / Disable Wrangler telemetry
         run: pnpm wrangler telemetry disable
-
-      - name: 🛠️ 设置环境 / Set up environment
         working-directory: ./mail-worker
+
+      - name: 🛠️ 生成生产配置 / Prepare production config
+        shell: bash
         run: |
-          
-          echo "🔐 Starting environment setup..."
-          
-          if [ -z "$JWT_SECRET" ] || grep -q '[?%#/\\]' <<< "$JWT_SECRET"; then
-            echo "❌ JWT_SECRET variable is empty or contains invalid characters (?, %, #, /, \\)."
+          set -euo pipefail
+
+          required_vars=(
+            NAME CUSTOM_DOMAIN DOMAIN ADMIN JWT_SECRET
+            CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
+            D1_DATABASE_ID KV_NAMESPACE_ID R2_BUCKET_NAME
+          )
+
+          for variable in "${required_vars[@]}"; do
+            if [ -z "${!variable:-}" ]; then
+              echo "::error::Required production variable ${variable} is not configured."
+              exit 1
+            fi
+          done
+
+          if ! jq -e 'type == "array" and length > 0 and all(.[]; type == "string" and length > 0)' <<< "$DOMAIN" >/dev/null; then
+            echo "::error::DOMAIN must be a non-empty JSON array of domain names."
             exit 1
           fi
-          
-          if ! jq -e 'type == "array"' <<< "$DOMAIN" ; then
-            echo "❌ DOMAIN variable must be a JSON array (e.g., [\"example.com\"])."
-            exit 1
-          fi
-          
-          if [ -z "$ADMIN" ]; then
-            echo "❌ ADMIN variable cannot be empty."
-            exit 1
-          fi
-          
-          if [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "❌ CLOUDFLARE_ACCOUNT_ID variable cannot be empty."
-            exit 1
-          fi
-          
-          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
-            echo "❌ CLOUDFLARE_API_TOKEN variable cannot be empty."
-            exit 1
-          fi
-          
-          if [ -z "$CUSTOM_DOMAIN" ]; then
-            echo "::warning:: CUSTOM_DOMAIN variable is not set."
-          fi
-          
+
           CONFIG_FILE="wrangler-action.toml"
-          
-          if [ -z "$R2_BUCKET_NAME" ]; then
-            sed -i '/\[\[r2_buckets\]\]/,/^$/d' "$CONFIG_FILE"
-          fi
-          
-          if [ -z "$PROJECT_LINK" ]; then
+
+          if [ -z "${PROJECT_LINK:-}" ]; then
             sed -i '/^project_link = /d' "$CONFIG_FILE"
           fi
-          
-          if [ -z "$LINUXDO_CLIENT_ID" ] || [ -z "$LINUXDO_CLIENT_SECRET" ]; then
+
+          if [ -z "${LINUXDO_CLIENT_ID:-}" ] || [ -z "${LINUXDO_CLIENT_SECRET:-}" ]; then
             sed -i '/^linuxdo_client_id = /,/^linuxdo_switch = /d' "$CONFIG_FILE"
           fi
-          
-          if [ -z "$CUSTOM_DOMAIN" ]; then
-            sed -i '/\[\[routes\]\]/,/^$/d' "$CONFIG_FILE"
-          fi
 
-          sed -i "s|\${NAME}|${NAME}|g" "$CONFIG_FILE"
-          sed -i "s|\${CUSTOM_DOMAIN}|${CUSTOM_DOMAIN}|g" "$CONFIG_FILE"
-          sed -i "s|\"\${DOMAIN}\"|${DOMAIN}|g" "$CONFIG_FILE"
-          sed -i "s|\${ADMIN}|${ADMIN}|g" "$CONFIG_FILE"
-          sed -i "s|\${JWT_SECRET}|${JWT_SECRET}|g" "$CONFIG_FILE"
-          sed -i "s|\${R2_BUCKET_NAME}|${R2_BUCKET_NAME}|g" "$CONFIG_FILE"
-          sed -i "s|\${PROJECT_LINK}|${PROJECT_LINK}|g" "$CONFIG_FILE"
-          sed -i "s|\${LINUXDO_CLIENT_ID}|${LINUXDO_CLIENT_ID}|g" "$CONFIG_FILE"
-          sed -i "s|\${LINUXDO_CLIENT_SECRET}|${LINUXDO_CLIENT_SECRET}|g" "$CONFIG_FILE"
-          sed -i "s|\${LINUXDO_CALLBACK_URL}|${LINUXDO_CALLBACK_URL}|g" "$CONFIG_FILE"
-          sed -i "s|\${LINUXDO_SWITCH}|${LINUXDO_SWITCH}|g" "$CONFIG_FILE"
-          
-          echo "✅ Environment setup completed."
+          node <<'NODE'
+          const fs = require('fs');
+          const configPath = 'wrangler-action.toml';
+          let config = fs.readFileSync(configPath, 'utf8');
+          const replacements = {
+            NAME: process.env.NAME,
+            CUSTOM_DOMAIN: process.env.CUSTOM_DOMAIN,
+            ADMIN: process.env.ADMIN,
+            D1_DATABASE_ID: process.env.D1_DATABASE_ID,
+            KV_NAMESPACE_ID: process.env.KV_NAMESPACE_ID,
+            R2_BUCKET_NAME: process.env.R2_BUCKET_NAME,
+            PROJECT_LINK: process.env.PROJECT_LINK,
+            LINUXDO_CLIENT_ID: process.env.LINUXDO_CLIENT_ID,
+            LINUXDO_CALLBACK_URL: process.env.LINUXDO_CALLBACK_URL,
+            LINUXDO_SWITCH: process.env.LINUXDO_SWITCH,
+          };
 
-      - name: ⚡ 设置KV数据库 / Set up KV database
+          for (const [name, value] of Object.entries(replacements)) {
+            config = config.replaceAll(`\${${name}}`, value ?? '');
+          }
+          config = config.replace('"${DOMAIN}"', process.env.DOMAIN);
+
+          if (/\$\{[A-Z0-9_]+\}/.test(config)) {
+            throw new Error('Generated Wrangler config still contains unresolved placeholders.');
+          }
+
+          fs.writeFileSync(configPath, config);
+          NODE
+
+      - name: 📋 输出部署目标摘要 / Summarize deployment target
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          {
+            echo "## Production deployment target"
+            echo
+            echo "- Git ref: \`${GITHUB_REF}\`"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Worker target: configured via \`NAME\` (value hidden)"
+            echo "- Route target: configured via \`CUSTOM_DOMAIN\` (value hidden)"
+            echo "- Account: configured via \`CLOUDFLARE_ACCOUNT_ID\` (value hidden)"
+            echo "- D1 binding: \`db\` (existing resource ID required)"
+            echo "- KV binding: \`kv\` (existing resource ID required)"
+            echo "- R2 binding: \`r2\` (existing bucket required)"
+            echo "- Email Sending binding: \`EMAIL\`"
+            echo "- Assets binding: \`assets\` from \`mail-worker/dist\`"
+            echo
+            echo "This workflow never creates D1 or KV resources and does not initialize the database."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 🔐 写入 Worker Secrets / Set Worker secrets
+        shell: bash
         working-directory: ./mail-worker
         run: |
-          
-          CONFIG_FILE="wrangler-action.toml"
-          
-          if [ -n "$KV_NAMESPACE_ID" ]; then
-            sed -i "s|\${KV_NAMESPACE_ID}|${KV_NAMESPACE_ID}|g" "$CONFIG_FILE"
-            echo "✅ Using the database from environment variables."
-            exit 0
-          fi
-          
-          echo "🔍 Checking if the database exists..."
-          
-          set +e
-            KV_LIST=$(pnpm wrangler kv namespace list 2>&1)
-            STATUS=$?
-          set -e
-          
-          if [ $STATUS -ne 0 ]; then
-            echo "$KV_LIST"
-            exit 1
-          fi
-                  
-          if echo "$KV_LIST" | jq -e ".[] | select(.title == \"$NAME\")" >/dev/null; then
-            echo "✅ Database $NAME already exists."
-            KV_ID=$(echo "$KV_LIST" | jq -r ".[] | select(.title == \"$NAME\") | .id")
-            echo "KV_NAMESPACE_ID: $KV_ID"
-          else
-            echo "⚠️ Database $NAME does not exist. Starting creation..."
-            pnpm wrangler kv namespace create $NAME
-            KV_LIST=$(pnpm wrangler kv namespace list)
-            KV_ID=$(echo "$KV_LIST" | jq -r ".[] | select(.title == \"$NAME\") | .id")
-          fi
-          
-          sed -i "s|\${KV_NAMESPACE_ID}|$KV_ID|g" "$CONFIG_FILE"
-          echo "✅ Setup completed."
+          set -euo pipefail
 
-      - name: 🐬 设置D1数据库 / Set up D1 database
+          printf '%s' "$JWT_SECRET" \
+            | pnpm wrangler secret put jwt_secret --name "$NAME"
+
+          if [ -n "${LINUXDO_CLIENT_ID:-}" ] && [ -n "${LINUXDO_CLIENT_SECRET:-}" ]; then
+            printf '%s' "$LINUXDO_CLIENT_SECRET" \
+              | pnpm wrangler secret put linuxdo_client_secret --name "$NAME"
+          fi
+
+      - name: 🚀 部署到生产环境 / Deploy to production
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm wrangler deploy --config wrangler-action.toml 2>&1 \
+            | sed -E 's/(env\.[A-Za-z0-9_]+)[[:space:]].*/\1 (***)/'
         working-directory: ./mail-worker
-        run: |
-          
-          CONFIG_FILE="wrangler-action.toml"
-          
-          if [ -n "$D1_DATABASE_ID" ]; then
-            sed -i "s|\${D1_DATABASE_ID}|${D1_DATABASE_ID}|g" "$CONFIG_FILE"
-            echo "✅ Using the database from environment variables."
-            exit 0
-          fi
-          
-          echo "🔍 Checking if the database exists..."
-          
-          set +e
-            DB_LIST=$(pnpm wrangler d1 list --json 2>&1)
-            STATUS=$?
-          set -e
-          
-          if [ $STATUS -ne 0 ]; then
-            echo "$DB_LIST"
-            exit 1
-          fi
-          
-          if echo "$DB_LIST" | jq -e ".[] | select(.name == \"$NAME\")" >/dev/null; then
-            echo "✅ Database $NAME already exists."
-            D1_ID=$(echo "$DB_LIST" | jq -r ".[] | select(.name == \"$NAME\") | .uuid")
-            echo "D1_DATABASE_ID: $D1_ID"
-          else
-            echo "⚠️ Database $NAME does not exist. Starting creation..."
-            pnpm wrangler d1 create $NAME
-            DB_LIST=$(pnpm wrangler d1 list --json)
-            D1_ID=$(echo "$DB_LIST" | jq -r ".[] | select(.name == \"$NAME\") | .uuid")
-          fi
-          
-          sed -i "s|\${D1_DATABASE_ID}|$D1_ID|g" "$CONFIG_FILE"
-          echo "✅ Setup completed."
-
-      - name: 🚀 开始部署 / Start deployment
-        id: deploy
-        working-directory: ./mail-worker
-        run: |
-          echo "🚀 Starting deployment..."
-          pnpm wrangler deploy -c wrangler-action.toml 2>&1 \
-            | tee deploy.log \
-            | grep -v "https://.*\.workers\.dev" \
-            | sed -E 's/env\.domain .*/env.domain (***)/' \
-            || true
-          
-          DEPLOY_EXIT_CODE=${PIPESTATUS[0]}
-          if [ $DEPLOY_EXIT_CODE -ne 0 ]; then
-            exit 1
-          fi
-          
-          WORKER_URL=$(grep -o "https://.*\.workers\.dev" deploy.log || echo "")
-          
-          if [ -n "$WORKER_URL" ]; then
-            echo "::add-mask::$WORKER_URL"
-          fi
-          
-          echo "worker_url=$WORKER_URL" >> $GITHUB_OUTPUT
-          echo "✅ Setup completed."
-
-      - name: ♻️ 初始化数据库 / Initialize database
-        run: |
-          echo "🛠️ Starting database initialization..."
-          sleep 15
-          
-          WORKER_URL="${CUSTOM_DOMAIN:+https://$CUSTOM_DOMAIN}"
-          WORKER_URL="${WORKER_URL:-${{ steps.deploy.outputs.worker_url }}}"
-          
-          if [ -z "$WORKER_URL" ]; then
-            echo "❌ Preview URL not available. Please set CUSTOM_DOMAIN."
-            exit 1
-          fi
-          
-          HTTP_CODE=$(curl -sL -w "%{http_code}" -o response.txt "$WORKER_URL/api/init/${JWT_SECRET}")
-          RESPONSE_BODY=$(cat response.txt)
-
-          if [ "$RESPONSE_BODY" = "success" ]; then
-            echo "✅ Setup completed."
-          else
-            echo "❌ Failed. HTTP: $HTTP_CODE, Response: $RESPONSE_BODY"
-            exit 1
-          fi
-
-      - name: 🗑️ 删除运行记录 / Delete workflow runs
-        uses: GitRML/delete-workflow-runs@main
-        continue-on-error: true
-        with:
-          retain_days: '1'
-          keep_minimum_runs: '0'
