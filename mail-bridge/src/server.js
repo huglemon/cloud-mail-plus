@@ -1,0 +1,257 @@
+import { pathToFileURL } from 'node:url';
+import Fastify from 'fastify';
+import nodemailer from 'nodemailer';
+import { loadConfig } from './config.js';
+import { verifyHmacRequest } from './security/hmac.js';
+import { IdempotencyStore, OperationLedger } from './security/idempotency-store.js';
+import { FileOperationLedger } from './security/file-operation-ledger.js';
+import { FileNonceStore } from './security/file-nonce-store.js';
+import { operationFingerprint, runIdempotentOperation } from './security/idempotent-operation.js';
+import { PrincipalClient } from './stalwart/principal-client.js';
+import { InboundClient } from './stalwart/inbound-client.js';
+import { SentClient } from './stalwart/sent-client.js';
+
+const AUTH_HEADERS = Object.freeze({
+	timestamp: 'x-bridge-timestamp',
+	nonce: 'x-bridge-nonce',
+	bodyHash: 'x-bridge-content-sha256',
+	signature: 'x-bridge-signature',
+});
+
+function requiredHeader(request, name) {
+	const value = request.headers[name];
+	if (typeof value !== 'string' || !value) {
+		const error = new Error(`Missing required header: ${name}`);
+		error.statusCode = 400;
+		throw error;
+	}
+	return value;
+}
+
+function jsonBody(request) {
+	try {
+		return JSON.parse(request.body.toString('utf8'));
+	} catch {
+		const error = new Error('Request body must be valid JSON');
+		error.statusCode = 400;
+		throw error;
+	}
+}
+
+function requestMetadata(request) {
+	return {
+		idempotencyKey: requiredHeader(request, 'x-idempotency-key'),
+		account: request.headers['x-mail-account'],
+		envelopeFrom: request.headers['x-envelope-from'] || '',
+		recipient: request.headers['x-envelope-recipient'],
+	};
+}
+
+function lifecycleInput(request) {
+	const body = jsonBody(request);
+	if (!body.idempotencyKey || !Number.isInteger(body.generation) || body.generation < 1) {
+		const error = new Error('idempotencyKey and positive generation are required');
+		error.statusCode = 400;
+		throw error;
+	}
+	return body;
+}
+
+export function createServer({
+	config,
+	principalClient,
+	inboundClient,
+	sentClient,
+	nonceStore,
+	principalLedger = new OperationLedger(),
+} = {}) {
+	if (!config?.hmacSecret) throw new TypeError('Bridge config is required');
+	const app = Fastify({
+		logger: {
+			level: process.env.LOG_LEVEL || 'info',
+			redact: [
+				'req.headers.authorization',
+				'req.headers.x-bridge-signature',
+				'req.headers.x-bridge-content-sha256',
+			],
+		},
+		bodyLimit: 30 * 1024 * 1024,
+		requestTimeout: config.requestTimeoutMs,
+	});
+	const replayStore = nonceStore ?? new IdempotencyStore();
+
+	app.addContentTypeParser(
+		['application/json', 'application/octet-stream', 'message/rfc822'],
+		{ parseAs: 'buffer' },
+		(_request, body, done) => done(null, body),
+	);
+
+	app.addHook('preHandler', async (request) => {
+		if (!request.url.startsWith('/v1/')) return;
+		verifyHmacRequest({
+			secret: config.hmacSecret,
+			method: request.method,
+			path: request.raw.url,
+			timestamp: requiredHeader(request, AUTH_HEADERS.timestamp),
+			nonce: requiredHeader(request, AUTH_HEADERS.nonce),
+			bodyHash: requiredHeader(request, AUTH_HEADERS.bodyHash),
+			signature: requiredHeader(request, AUTH_HEADERS.signature),
+			body: request.body ?? Buffer.alloc(0),
+			nonceStore: replayStore,
+		});
+	});
+
+	app.get('/health/live', async () => ({ status: 'ok' }));
+	app.get('/health/ready', async (_request, reply) => {
+		try {
+			await Promise.all([
+				principalClient.ready?.(),
+				inboundClient.ready?.(),
+				sentClient.ready?.(),
+			]);
+			return { status: 'ready' };
+		} catch {
+			return reply.code(503).send({ status: 'not-ready' });
+		}
+	});
+
+	app.post('/v1/principals/ensure', async (request) => {
+		const body = jsonBody(request);
+		if (!body.idempotencyKey) {
+			const error = new Error('idempotencyKey is required');
+			error.statusCode = 400;
+			throw error;
+		}
+		return runIdempotentOperation({
+			ledger: principalLedger,
+			key: body.idempotencyKey,
+			fingerprint: operationFingerprint({ action: 'ensure', email: body.email }),
+			operation: () => principalClient.ensure(body),
+			reconcile: () => principalClient.ensure(body),
+			redactResult: (result, reconciled) => ({
+				...result,
+				password: null,
+				credentialState: result.password || reconciled ? 'UNKNOWN' : result.credentialState,
+			}),
+		});
+	});
+	app.post('/v1/principals/:id/rotate-password', async (request) => {
+		const body = jsonBody(request);
+		if (!body.idempotencyKey) {
+			const error = new Error('idempotencyKey is required');
+			error.statusCode = 400;
+			throw error;
+		}
+		const principalId = request.params.id;
+		return runIdempotentOperation({
+			ledger: principalLedger,
+			key: body.idempotencyKey,
+			fingerprint: operationFingerprint({ action: 'rotate-password', principalId }),
+			operation: () => principalClient.rotatePassword(principalId),
+			redactResult: (result) => ({ ...result, password: null, credentialState: 'UNKNOWN' }),
+			uncertainResult: { principalId, password: null, credentialState: 'UNKNOWN' },
+		});
+	});
+	for (const action of ['suspend', 'resume', 'delete']) {
+		const method = action === 'delete' ? 'delete' : 'post';
+		app[method](`/v1/principals/:id${action === 'delete' ? '' : `/${action}`}`, async (request) => {
+			const body = lifecycleInput(request);
+			const principalId = request.params.id;
+			const invoke = () => principalClient[action](principalId);
+			return runIdempotentOperation({
+				ledger: principalLedger,
+				key: body.idempotencyKey,
+				fingerprint: operationFingerprint({ action, principalId, generation: body.generation }),
+				operation: invoke,
+				reconcile: invoke,
+			});
+		});
+	}
+
+	app.post('/v1/inbound', async (request) => {
+		const metadata = requestMetadata(request);
+		if (!metadata.recipient) {
+			const error = new Error('Missing required header: x-envelope-recipient');
+			error.statusCode = 400;
+			throw error;
+		}
+		return inboundClient.deliver({ ...metadata, rawMime: request.body });
+	});
+	app.post('/v1/sent-append', async (request) => {
+		const metadata = requestMetadata(request);
+		if (!metadata.account) {
+			const error = new Error('Missing required header: x-mail-account');
+			error.statusCode = 400;
+			throw error;
+		}
+		return sentClient.append({ ...metadata, rawMime: request.body });
+	});
+
+	app.setErrorHandler((error, request, reply) => {
+		request.log.warn({ err: { name: error.name, code: error.code } }, 'Bridge request rejected');
+		const statusCode = Number(error.statusCode) || 500;
+		reply.code(statusCode).send({
+			error: statusCode >= 500 ? 'INTERNAL_ERROR' : (error.code || 'BAD_REQUEST'),
+			requestId: request.id,
+		});
+	});
+
+	return app;
+}
+
+export function createDefaultServer(env = process.env) {
+	const config = loadConfig(env);
+	const principalClient = new PrincipalClient({
+		baseUrl: config.stalwartBaseUrl,
+		token: config.stalwartApiToken,
+		requestTimeoutMs: config.requestTimeoutMs,
+	});
+	const inboundClient = new InboundClient({
+		transporter: nodemailer.createTransport({
+			host: config.stalwartSmtpHost,
+			port: config.stalwartSmtpPort,
+			secure: false,
+			ignoreTLS: true,
+			connectionTimeout: config.requestTimeoutMs,
+			socketTimeout: config.requestTimeoutMs,
+		}),
+		ledger: new FileOperationLedger({ path: `${config.bridgeStateDir}/inbound-ledger.json` }),
+	});
+	const sentClient = new SentClient({
+		host: config.stalwartImapHost,
+		port: config.stalwartImapPort,
+		impersonator: config.stalwartImapUser,
+		password: config.stalwartImapPassword,
+		ledger: new FileOperationLedger({ path: `${config.bridgeStateDir}/sent-ledger.json` }),
+	});
+	inboundClient.reconcile = ({ recipient, idempotencyKey }) => sentClient.findByIdempotency({
+		account: recipient,
+		idempotencyKey,
+		mailbox: 'INBOX',
+	});
+	const principalLedger = new FileOperationLedger({
+		path: `${config.bridgeStateDir}/principal-ledger.json`,
+	});
+	const nonceStore = new FileNonceStore({ path: `${config.bridgeStateDir}/nonce-store.json` });
+	return {
+		app: createServer({
+			config, principalClient, inboundClient, sentClient, principalLedger, nonceStore,
+		}),
+		config,
+	};
+}
+
+export async function startServer(env = process.env) {
+	const { app, config } = createDefaultServer(env);
+	await app.listen({ host: config.host, port: config.port });
+	return app;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+	startServer().catch((error) => {
+		console.error(`Mail Bridge failed to start: ${error.message}`);
+		process.exitCode = 1;
+	});
+}
+
+export { AUTH_HEADERS };

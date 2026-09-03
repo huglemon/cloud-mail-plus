@@ -1,0 +1,11 @@
+# 复制为 config.yml 后填写；config.yml 与凭据文件不得提交 Git。
+tunnel: <cloudflare-tunnel-uuid>
+credentials-file: /run/secrets/cloudflared_tunnel_credentials
+
+ingress:
+  - hostname: bridge-mail.inwindoverseas.com
+    service: http://mail-bridge:8080
+    originRequest:
+      connectTimeout: 10s
+      noHappyEyeballs: false
+  - service: http_status:404

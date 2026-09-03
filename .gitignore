@@ -25,5 +25,11 @@ mail-vue/node_modules
 mail-vue/dist
 .wrangler
 .venv
+.vite/
 .cloud-mail-deploy.env
 .admin-credentials.txt
+deploy/stalwart/env/*.env
+!deploy/stalwart/env/*.example.env
+deploy/stalwart/secrets/*
+!deploy/stalwart/secrets/README.md
+deploy/stalwart/cloudflared/config.yml

@@ -1,0 +1,15 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+node_modules
+coverage
+dist
+test
+*.log
+*.pem
+*.key
+secrets
+deploy
+docs
