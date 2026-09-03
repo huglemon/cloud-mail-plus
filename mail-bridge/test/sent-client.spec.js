@@ -66,4 +66,28 @@ describe('Stalwart Sent append', () => {
 			header: { 'X-Cloud-Mail-Idempotency': markerForKey(input.idempotencyKey) },
 		}, { uid: true });
 	});
+
+	it('moves a marked Cloud Mail delivery from Junk to INBOX', async () => {
+		const fake = {
+			connect: vi.fn(),
+			list: vi.fn().mockResolvedValue([
+				{ path: 'INBOX', specialUse: '\\Inbox' },
+				{ path: 'Junk Mail', specialUse: '\\Junk' },
+			]),
+			getMailboxLock: vi.fn().mockResolvedValue({ release: vi.fn() }),
+			search: vi.fn()
+				.mockResolvedValueOnce([])
+				.mockResolvedValueOnce([88]),
+			messageMove: vi.fn().mockResolvedValue(true),
+			logout: vi.fn(),
+		};
+		const client = new SentClient({
+			host: 'stalwart', impersonator: 'bridge@example.com', password: 'secret',
+			ledger: new OperationLedger(), clientFactory: () => fake,
+		});
+
+		await expect(client.ensureInInbox({ account: 'owner@charcoalgo.com', idempotencyKey: 'inbound:1' }))
+			.resolves.toMatchObject({ found: true, uid: 88, mailbox: 'INBOX', moved: true });
+		expect(fake.messageMove).toHaveBeenCalledWith(88, 'INBOX', { uid: true });
+	});
 });

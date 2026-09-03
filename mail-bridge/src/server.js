@@ -260,10 +260,13 @@ export function createDefaultServer(env = process.env) {
 		password: config.stalwartImapPassword,
 		ledger: new FileOperationLedger({ path: `${config.bridgeStateDir}/sent-ledger.json` }),
 	});
-	inboundClient.reconcile = ({ recipient, idempotencyKey }) => sentClient.findByIdempotency({
+	inboundClient.reconcile = ({ recipient, idempotencyKey }) => sentClient.ensureInInbox({
 		account: recipient,
 		idempotencyKey,
-		mailbox: 'INBOX',
+	});
+	inboundClient.postDeliver = ({ recipient, idempotencyKey }) => sentClient.ensureInInbox({
+		account: recipient,
+		idempotencyKey,
 	});
 	const principalLedger = new FileOperationLedger({
 		path: `${config.bridgeStateDir}/principal-ledger.json`,

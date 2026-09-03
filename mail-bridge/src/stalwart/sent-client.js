@@ -117,6 +117,54 @@ export class SentClient {
 			try { await client.logout(); } catch { client.close?.(); }
 		}
 	}
+
+	async ensureInInbox({ account, idempotencyKey, attempts = 5, delayMs = 300 }) {
+		const client = this.clientFactory({
+			...this.connection,
+			auth: { user: `${account}%${this.impersonator}`, pass: this.password },
+			logger: false,
+		});
+		let lock;
+		try {
+			await client.connect();
+			const mailboxes = await client.list();
+			const inboxPath = mailboxes.find(({ specialUse }) => specialUse === '\\Inbox')?.path ?? 'INBOX';
+			const junkPath = mailboxes.find(({ specialUse }) => specialUse === '\\Junk')?.path ?? 'Junk';
+			const criteria = { header: { [IDEMPOTENCY_HEADER]: markerForKey(idempotencyKey) } };
+
+			for (let attempt = 0; attempt < attempts; attempt += 1) {
+				lock = await client.getMailboxLock(inboxPath);
+				try {
+					const inboxUids = await client.search(criteria, { uid: true });
+					if (inboxUids.length > 0) {
+						return { found: true, uid: inboxUids.at(-1), mailbox: inboxPath, moved: false };
+					}
+				} finally {
+					lock.release();
+					lock = null;
+				}
+
+				lock = await client.getMailboxLock(junkPath);
+				try {
+					const junkUids = await client.search(criteria, { uid: true });
+					if (junkUids.length > 0) {
+						const uid = junkUids.at(-1);
+						await client.messageMove(uid, inboxPath, { uid: true });
+						return { found: true, uid, mailbox: inboxPath, moved: true };
+					}
+				} finally {
+					lock.release();
+					lock = null;
+				}
+
+				if (attempt + 1 < attempts) await new Promise((resolve) => setTimeout(resolve, delayMs));
+			}
+			return { found: false, uid: null, mailbox: inboxPath, moved: false };
+		} finally {
+			lock?.release();
+			try { await client.logout(); } catch { client.close?.(); }
+		}
+	}
 }
 
 export { appendFingerprint };

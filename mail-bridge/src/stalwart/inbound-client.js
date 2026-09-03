@@ -10,12 +10,13 @@ function fingerprintOf(rawMime, envelope) {
 }
 
 export class InboundClient {
-	constructor({ transporter, ledger, reconcile = null }) {
+	constructor({ transporter, ledger, reconcile = null, postDeliver = null }) {
 		if (!transporter?.sendMail) throw new TypeError('transporter.sendMail is required');
 		if (!ledger?.begin) throw new TypeError('operation ledger is required');
 		this.transporter = transporter;
 		this.ledger = ledger;
 		this.reconcile = reconcile;
+		this.postDeliver = postDeliver;
 	}
 
 	async ready() {
@@ -49,6 +50,13 @@ export class InboundClient {
 				envelope,
 				raw: addIdempotencyHeader(raw, idempotencyKey),
 			});
+			const placement = await this.postDeliver?.({ recipient, idempotencyKey, fingerprint });
+			if (placement && placement.found === false) {
+				const error = new Error('Inbound message was accepted but could not be placed in INBOX');
+				error.code = 'INBOUND_PLACEMENT_PENDING';
+				this.ledger.markUncertain(idempotencyKey);
+				throw error;
+			}
 			const result = { messageId: info?.messageId ?? null, accepted: info?.accepted ?? [] };
 			this.ledger.markDone(idempotencyKey, result);
 			return { duplicate: false, ...result };

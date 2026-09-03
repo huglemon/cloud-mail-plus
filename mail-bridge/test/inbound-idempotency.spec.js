@@ -26,6 +26,18 @@ describe('Stalwart inbound idempotency', () => {
 		expect(sent.raw.subarray(sent.raw.length - input.rawMime.length)).toEqual(input.rawMime);
 	});
 
+	it('places an accepted delivery before marking the operation done', async () => {
+		const transporter = { sendMail: vi.fn().mockResolvedValue({ messageId: 'smtp-placed' }) };
+		const postDeliver = vi.fn().mockResolvedValue({ found: true, moved: true });
+		const client = new InboundClient({ transporter, postDeliver, ledger: new OperationLedger() });
+
+		await expect(client.deliver(input)).resolves.toMatchObject({ duplicate: false, messageId: 'smtp-placed' });
+		expect(postDeliver).toHaveBeenCalledWith(expect.objectContaining({
+			recipient: input.recipient,
+			idempotencyKey: input.idempotencyKey,
+		}));
+	});
+
 	it('rejects reuse of an idempotency key for different MIME', async () => {
 		const transporter = { sendMail: vi.fn().mockResolvedValue({}) };
 		const client = new InboundClient({ transporter, ledger: new OperationLedger() });
