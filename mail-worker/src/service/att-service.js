@@ -1,6 +1,6 @@
 import orm from '../entity/orm';
 import { att } from '../entity/att';
-import { and, eq, isNull, inArray, desc } from 'drizzle-orm';
+import { and, eq, inArray, desc } from 'drizzle-orm';
 import r2Service from './r2-service';
 import constant from '../const/constant';
 import fileUtils from '../utils/file-utils';
@@ -41,8 +41,7 @@ const attService = {
 			and(
 				eq(att.emailId, emailId),
 				eq(att.userId, userId),
-				eq(att.type, attConst.type.ATT),
-				isNull(att.contentId)
+				eq(att.type, attConst.type.ATT)
 			)
 		).all();
 	},

@@ -10,8 +10,10 @@ import emailUtils from '../utils/email-utils';
 import roleService from '../service/role-service';
 import userService from '../service/user-service';
 import telegramService from '../service/telegram-service';
+import forwardService from '../service/forward-service';
 import { readRawMimeBytes, storeRawEmail } from '../service/raw-email-service';
 import { enqueueInboundSync } from '../service/inbound-sync-service';
+import { normalizeContentId, normalizeDisposition } from '../utils/mime-utils';
 
 export async function email(message, env, ctx) {
 	let postReceiveClaimed = false;
@@ -23,8 +25,6 @@ export async function email(message, env, ctx) {
 			receive,
 			tgChatId,
 			tgBotStatus,
-			forwardStatus,
-			forwardEmail,
 			ruleEmail,
 			ruleType,
 			r2Domain,
@@ -130,6 +130,8 @@ export async function email(message, env, ctx) {
 
 		for (const [mimePartIndex, item] of email.attachments.entries()) {
 			let attachment = { ...item };
+			attachment.contentId = normalizeContentId(item.contentId) || null;
+			attachment.disposition = normalizeDisposition(item.contentDisposition || item.disposition) || null;
 			attachment.key = constant.ATTACHMENT_PREFIX + await fileUtils.getBuffHash(attachment.content) + fileUtils.getExtFileName(item.filename);
 			attachment.size = item.content.length ?? item.content.byteLength;
 			attachment.mimePartIndex = mimePartIndex;
@@ -172,37 +174,13 @@ export async function email(message, env, ctx) {
 			await maybeAutoDraft({ env, executionCtx: { waitUntil: (p) => p } }, { emailId: emailRow.emailId, userId: emailRow.userId });
 		} catch (err) { console.error('[auto-draft hook]', err); }
 
-		if (ruleType === settingConst.ruleType.RULE) {
-
-			const emails = ruleEmail.split(',');
-
-			if (!emails.includes(message.to)) {
-				await emailService.completePostReceive({ env }, emailRow.emailId);
-				return;
-			}
-
-		}
-
-		//转发到TG
-		if (tgBotStatus === settingConst.tgBotStatus.OPEN && tgChatId) {
+		const shouldSendTelegram = ruleType !== settingConst.ruleType.RULE || ruleEmail.split(',').includes(message.to);
+		if (shouldSendTelegram && tgBotStatus === settingConst.tgBotStatus.OPEN && tgChatId) {
 			await telegramService.sendEmailToBot({ env }, emailRow)
 		}
 
-		//转发到其他邮箱
-		if (forwardStatus === settingConst.forwardStatus.OPEN && forwardEmail) {
-
-			const emails = forwardEmail.split(',');
-
-			await Promise.all(emails.map(async email => {
-
-				try {
-					await message.forward(email);
-				} catch (e) {
-					console.error(`转发邮箱 ${email} 失败：`, e);
-				}
-
-			}));
-
+		if (account) {
+			await forwardService.forward({ env }, message, account);
 		}
 
 		await emailService.completePostReceive({ env }, emailRow.emailId);

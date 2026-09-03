@@ -25,6 +25,7 @@ import account from "../entity/account";
 import { att } from '../entity/att';
 import telegramService from './telegram-service';
 import { saveOutboundMessageIds } from './outbound-message-id-service';
+import { isReferencedCid } from '../utils/mime-utils';
 
 function normalizeProviderMessageId(value) {
 	return String(value || '').trim().replace(/^<|>$/g, '');
@@ -559,8 +560,7 @@ const emailService = {
 			const src = img.getAttribute('src');
 			if (src && src.startsWith('cid:') && cidAttList) {
 
-				const cid = src.replace(/^cid:/, '');
-				const attCidIndex = cidAttList.findIndex(cidAtt => cidAtt.contentId.replace(/^<|>$/g, '') === cid);
+				const attCidIndex = cidAttList.findIndex(cidAtt => isReferencedCid(cidAtt.contentId, src));
 
 				if (attCidIndex > -1) {
 					const cidAtt = cidAttList[attCidIndex];
@@ -572,7 +572,7 @@ const emailService = {
 
 			r2domain = domainUtils.toOssDomain(r2domain)
 
-			if (src && src.startsWith(r2domain + '/')) {
+				if (src && src.startsWith(r2domain + '/')) {
 				img.setAttribute('src', src.replace(r2domain + '/', '{{domain}}'));
 			}
 
