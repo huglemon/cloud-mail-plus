@@ -110,17 +110,25 @@ export function createServer({
 	});
 
 	app.get('/health/live', async () => ({ status: 'ok' }));
-	app.get('/health/ready', async (_request, reply) => {
-		try {
-			await Promise.all([
-				principalClient.ready?.(),
-				inboundClient.ready?.(),
-				sentClient.ready?.(),
-			]);
-			return { status: 'ready' };
-		} catch {
-			return reply.code(503).send({ status: 'not-ready' });
+	app.get('/health/ready', async (request, reply) => {
+		const dependencies = [
+			['stalwart-api', () => principalClient.ready?.()],
+			['stalwart-smtp', () => inboundClient.ready?.()],
+			['stalwart-imap', () => sentClient.ready?.()],
+		];
+		for (const [dependency, check] of dependencies) {
+			try {
+				await check();
+			} catch (error) {
+				request.log.warn({
+					dependency,
+					code: error?.code,
+					statusCode: error?.statusCode,
+				}, 'Bridge dependency is not ready');
+				return reply.code(503).send({ status: 'not-ready' });
+			}
 		}
+		return { status: 'ready' };
 	});
 
 	app.post('/v1/principals/ensure', async (request) => {

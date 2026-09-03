@@ -5,7 +5,10 @@ FROM node:22.19.0-alpine AS dependencies
 ENV PNPM_HOME=/pnpm
 ENV PATH=${PNPM_HOME}:${PATH}
 
-RUN corepack enable
+# Keep production dependency resolution on the same pnpm major/minor used to
+# generate and verify this lockfile. Corepack's floating default can otherwise
+# change install policy or lockfile semantics between identical builds.
+RUN corepack enable && corepack prepare pnpm@10.14.0 --activate
 
 WORKDIR /app
 
