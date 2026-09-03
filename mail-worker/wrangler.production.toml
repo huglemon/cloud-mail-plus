@@ -1,0 +1,116 @@
+name = "cloud-mail"
+account_id = "453f0189265128e81236a7e42f3a67c6"
+main = "src/index.js"
+compatibility_date = "2025-06-04"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+preview_urls = false
+keep_vars = true
+routes = [{ pattern = "mail.inwindoverseas.com", custom_domain = true }]
+
+[observability]
+enabled = true
+
+[[d1_databases]]
+binding = "db"
+database_name = "cloud-mail"
+database_id = "07076584-08d7-4f79-994a-84c253afb6ee"
+
+[[kv_namespaces]]
+binding = "kv"
+id = "bff42a5f11274006a7885260169cc82b"
+
+[[r2_buckets]]
+binding = "r2"
+bucket_name = "cloud-mail-r2"
+
+[[send_email]]
+name = "EMAIL"
+
+[assets]
+binding = "assets"
+directory = "./dist"
+not_found_handling = "single-page-application"
+run_worker_first = true
+
+[triggers]
+crons = ["0 16 * * *", "*/5 * * * *"]
+
+[[queues.producers]]
+binding = "INBOUND_SYNC_QUEUE"
+queue = "cloud-mail-stalwart-inbound"
+
+[[queues.producers]]
+binding = "PROVISIONING_QUEUE"
+queue = "cloud-mail-stalwart-provisioning"
+
+[[queues.producers]]
+binding = "SENT_SYNC_QUEUE"
+queue = "cloud-mail-stalwart-sent"
+
+[[queues.consumers]]
+queue = "cloud-mail-email-events"
+max_batch_size = 25
+max_batch_timeout = 5
+max_retries = 3
+dead_letter_queue = "cloud-mail-email-events-dlq"
+
+[[queues.consumers]]
+queue = "cloud-mail-stalwart-inbound"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 5
+dead_letter_queue = "cloud-mail-stalwart-inbound-dlq"
+
+[[queues.consumers]]
+queue = "cloud-mail-stalwart-inbound-dlq"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 3
+
+[[queues.consumers]]
+queue = "cloud-mail-stalwart-provisioning-dlq"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 3
+
+[[queues.consumers]]
+queue = "cloud-mail-stalwart-sent-dlq"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 3
+
+[[queues.consumers]]
+queue = "cloud-mail-email-events-dlq"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 3
+
+[[queues.consumers]]
+queue = "cloud-mail-stalwart-provisioning"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 5
+dead_letter_queue = "cloud-mail-stalwart-provisioning-dlq"
+
+[[queues.consumers]]
+queue = "cloud-mail-stalwart-sent"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 5
+dead_letter_queue = "cloud-mail-stalwart-sent-dlq"
+
+[vars]
+domain = '["inwindoverseas.com","winwinstar.com","charcoalgo.com","jasminebusiness.com","handanyimucharcoal.com"]'
+admin = "admin@inwindoverseas.com"
+MAIL_BRIDGE_URL = "https://bridge-mail.inwindoverseas.com"
+MAIL_PROTOCOL_HOST = "imap.inwindoverseas.com"
+MAIL_PROTOCOL_IMAPS_PORT = "993"
+MAIL_PROTOCOL_SMTPS_PORT = "465"
+INBOUND_SYNC_QUEUE_NAME = "cloud-mail-stalwart-inbound"
+PROVISIONING_QUEUE_NAME = "cloud-mail-stalwart-provisioning"
+SENT_SYNC_QUEUE_NAME = "cloud-mail-stalwart-sent"
+EMAIL_EVENTS_QUEUE_NAME = "cloud-mail-email-events"
+
+[build]
+command = "pnpm --prefix ../mail-vue install --frozen-lockfile && pnpm --prefix ../mail-vue run build"
