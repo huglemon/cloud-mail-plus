@@ -17,7 +17,26 @@ import constant from '../const/constant';
 import { t } from '../i18n/i18n'
 import reqUtils from '../utils/req-utils';
 import {oauth} from "../entity/oauth";
-import oauthService from "./oauth-service";
+import {
+	createUserWithAccount,
+	enqueueProvisioningJob,
+	requestUserAction,
+	restoreUser,
+} from './account-lifecycle-service';
+
+async function dispatchProvisioningJobs(c, lifecycleRows) {
+	const results = [];
+	for (const lifecycle of lifecycleRows) {
+		try {
+			await enqueueProvisioningJob(c.env, lifecycle.provisioning);
+			results.push({ ...lifecycle, queueDispatched: true });
+		} catch (error) {
+			console.error(`[provisioning] queue dispatch failed job=${lifecycle.provisioning.jobId}`);
+			results.push({ ...lifecycle, queueDispatched: false });
+		}
+	}
+	return results;
+}
 
 const userService = {
 
@@ -58,11 +77,12 @@ const userService = {
 
 		const { password } = params;
 
-		if (password < 6) {
+		if (typeof password !== 'string' || password.length < 6 || password.length > 128) {
 			throw new BizError(t('pwdMinLength'));
 		}
 		const { salt, hash } = await cryptoUtils.hashPassword(password);
 		await orm(c).update(user).set({ password: hash, salt: salt }).where(eq(user.userId, userId)).run();
+		await c.env.kv.delete(KvConst.AUTH_INFO + userId);
 	},
 
 	selectByEmail(c, email) {
@@ -73,9 +93,10 @@ const userService = {
 			.get();
 	},
 
-	async insert(c, params) {
-		const { userId } = await orm(c).insert(user).values({ ...params }).returning().get();
-		return userId;
+	async createWithAccount(c, params) {
+		const lifecycle = await createUserWithAccount(c, params);
+		const [dispatched] = await dispatchProvisioningJobs(c, [lifecycle]);
+		return dispatched;
 	},
 
 	selectByEmailIncludeDel(c, email) {
@@ -95,16 +116,37 @@ const userService = {
 	},
 
 	async delete(c, userId) {
-		await orm(c).update(user).set({ isDel: isDel.DELETE }).where(eq(user.userId, userId)).run();
+		const target = await this.selectByIdIncludeDel(c, userId);
+		if (!target || target.email.toLowerCase() === String(c.env.admin).toLowerCase()) {
+			throw new BizError(t('notAdmin'), 403);
+		}
+		const lifecycle = await requestUserAction(c, { userId, action: 'DELETE' });
 		await c.env.kv.delete(kvConst.AUTH_INFO + userId)
+		return dispatchProvisioningJobs(c, lifecycle);
 	},
 
 	async physicsDelete(c, params) {
 		let { userIds } = params;
 		userIds = userIds.split(',').map(Number);
-		await accountService.physicsDeleteByUserIds(c, userIds);
-		await oauthService.deleteByUserIds(c, userIds);
-		await orm(c).delete(user).where(inArray(user.userId, userIds)).run();
+		const output = [];
+		const affectedUserIds = [];
+		for (const userId of userIds) {
+			const target = await this.selectByIdIncludeDel(c, userId);
+			if (!target || target.email.toLowerCase() === String(c.env.admin).toLowerCase()) {
+				output.push({ userId, status: 'REJECTED' });
+				continue;
+			}
+			try {
+				const lifecycle = await requestUserAction(c, { userId, action: 'DELETE' });
+				affectedUserIds.push(userId);
+				output.push({ userId, status: 'PENDING', lifecycle: await dispatchProvisioningJobs(c, lifecycle) });
+			} catch {
+				output.push({ userId, status: 'FAILED' });
+			}
+		}
+		// principal 删除完成前保留本地 tombstone，避免失去 reconcile 所需的身份映射。
+		await Promise.all(affectedUserIds.map(userId => c.env.kv.delete(KvConst.AUTH_INFO + userId)));
+		return output;
 	},
 
 	async list(c, params) {
@@ -250,22 +292,36 @@ const userService = {
 
 		const { password, userId } = params;
 		await this.resetPassword(c, { password }, userId);
-		await c.env.kv.delete(KvConst.AUTH_INFO + userId);
 	},
 
 	async setStatus(c, params) {
 
-		const { status, userId } = params;
+		const { userId } = params;
+		if (
+			!['number', 'string'].includes(typeof params.status)
+			|| String(params.status).trim() === ''
+		) {
+			throw new BizError('Invalid user status');
+		}
+		const status = Number(params.status);
 
-		await orm(c)
-			.update(user)
-			.set({ status })
-			.where(eq(user.userId, userId))
-			.run();
+		if (!Number.isInteger(status) || ![userConst.status.NORMAL, userConst.status.BAN].includes(status)) {
+			throw new BizError('Invalid user status');
+		}
+		const target = await this.selectByIdIncludeDel(c, userId);
+		if (!target || target.email.toLowerCase() === String(c.env.admin).toLowerCase()) {
+			throw new BizError(t('notAdmin'), 403);
+		}
+
+		const lifecycle = await requestUserAction(c, {
+			userId,
+			action: status === userConst.status.BAN ? 'SUSPEND' : 'RESUME',
+		});
 
 		if (status === userConst.status.BAN) {
 			await c.env.kv.delete(KvConst.AUTH_INFO + userId);
 		}
+		return dispatchProvisioningJobs(c, lifecycle);
 	},
 
 	async setType(c, params) {
@@ -306,11 +362,15 @@ const userService = {
 
 		const { email, type, password } = params;
 
+		if (!verifyUtils.isEmail(email)) {
+			throw new BizError(t('notEmail'));
+		}
+
 		if (!c.env.domain.includes(emailUtils.getDomain(email))) {
 			throw new BizError(t('notEmailDomain'));
 		}
 
-		if (password.length < 6) {
+		if (typeof password !== 'string' || password.length < 6 || password.length > 128) {
 			throw new BizError(t('pwdMinLength'));
 		}
 
@@ -324,7 +384,7 @@ const userService = {
 			throw new BizError(t('isRegAccount'));
 		}
 
-		const role = roleService.selectById(c, type);
+		const role = await roleService.selectById(c, type);
 
 		if (!role) {
 			throw new BizError(t('roleNotExist'));
@@ -332,11 +392,15 @@ const userService = {
 
 		const { salt, hash } = await saltHashUtils.hashPassword(password);
 
-		const userId = await userService.insert(c, { email, password: hash, salt, type });
-
-		await userService.updateUserInfo(c, userId, true);
-
-		await accountService.insert(c, { userId: userId, email, type, name: emailUtils.getName(email) });
+		const lifecycle = await userService.createWithAccount(c, {
+			email,
+			passwordHash: hash,
+			salt,
+			type,
+			name: emailUtils.getName(email),
+		});
+		await userService.updateUserInfo(c, lifecycle.userId, true);
+		return lifecycle;
 	},
 
 	async resetDaySendCount(c) {
@@ -351,18 +415,9 @@ const userService = {
 
 	async restore(c, params) {
 		const { userId, type } = params
-		await orm(c)
-			.update(user)
-			.set({ isDel: isDel.NORMAL })
-			.where(eq(user.userId, userId))
-			.run();
-		const userRow = await this.selectById(c, userId);
-		await accountService.restoreByEmail(c, userRow.email);
-
-		if (type) {
-			await emailService.restoreByUserId(c, userId);
-			await accountService.restoreByUserId(c, userId);
-		}
+		const lifecycle = await restoreUser(c, { userId, includeAll: Boolean(type) });
+		if (type) await emailService.restoreByUserId(c, userId);
+		return dispatchProvisioningJobs(c, lifecycle);
 
 	},
 

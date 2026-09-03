@@ -10,11 +10,10 @@ app.post('/login', async (c) => {
 
 app.post('/register', async (c) => {
 	const jwt = await loginService.register(c, await c.req.json());
-	return c.json(result.ok(jwt));
+	return c.json(result.ok(jwt), 202);
 });
 
 app.delete('/logout', async (c) => {
 	await loginService.logout(c, userContext.getUserId(c));
 	return c.json(result.ok());
 });
-

@@ -34,7 +34,29 @@ not_found_handling = "single-page-application"
 run_worker_first = true
 
 [triggers]
-crons = ["0 16 * * *"]	#定时任务每天晚上12点执行
+crons = ["0 16 * * *", "*/5 * * * *"]
+
+[[queues.producers]]
+binding = "PROVISIONING_QUEUE"
+queue = "${PROVISIONING_QUEUE_NAME}"
+
+[[queues.producers]]
+binding = "INBOUND_SYNC_QUEUE"
+queue = "${INBOUND_SYNC_QUEUE_NAME}"
+
+[[queues.consumers]]
+queue = "${PROVISIONING_QUEUE_NAME}"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 5
+dead_letter_queue = "${PROVISIONING_DLQ_NAME}"
+
+[[queues.consumers]]
+queue = "${INBOUND_SYNC_QUEUE_NAME}"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 5
+dead_letter_queue = "${INBOUND_SYNC_DLQ_NAME}"
 
 
 [vars]
@@ -42,6 +64,9 @@ crons = ["0 16 * * *"]	#定时任务每天晚上12点执行
 domain = "${DOMAIN}"				#邮件域名可可配置多个 示例: ["example1.com","example2.com"]
 admin = "${ADMIN}"				#管理员的邮箱	示例: admin@example.com
 project_link = "${PROJECT_LINK}"
+MAIL_BRIDGE_URL = "${MAIL_BRIDGE_URL}"
+PROVISIONING_QUEUE_NAME = "${PROVISIONING_QUEUE_NAME}"
+INBOUND_SYNC_QUEUE_NAME = "${INBOUND_SYNC_QUEUE_NAME}"
 
 linuxdo_client_id = "${LINUXDO_CLIENT_ID}"
 linuxdo_callback_url = "${LINUXDO_CALLBACK_URL}"

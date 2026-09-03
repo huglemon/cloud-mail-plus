@@ -11,6 +11,8 @@ export const provisioningJob = sqliteTable('provisioning_job', {
 	attempts: integer('attempts').notNull().default(0),
 	nextAttemptAt: text('next_attempt_at'),
 	lastError: text('last_error').notNull().default(''),
+	claimToken: text('claim_token'),
+	leaseUntil: text('lease_until'),
 	createTime: text('create_time').notNull().default(sql`CURRENT_TIMESTAMP`),
 	updateTime: text('update_time').notNull().default(sql`CURRENT_TIMESTAMP`),
 	completedTime: text('completed_time'),

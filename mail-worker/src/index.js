@@ -11,6 +11,10 @@ import {
 	recoverInboundSync,
 } from './service/inbound-sync-service';
 import { dispatchQueue } from './service/queue-dispatcher';
+import {
+	consumeProvisioningBatch,
+	dispatchDueProvisioningJobs,
+} from './service/provisioning-queue-service';
 export { EmailAgent } from './agent/email-agent';
 export { dispatchQueue } from './service/queue-dispatcher';
 
@@ -37,13 +41,20 @@ export default {
 	async queue(batch, env, ctx) {
 		await dispatchQueue(batch, env, {
 			consumeInbound: consumeInboundBatch,
+			consumeProvisioning: consumeProvisioningBatch,
 			consumeEmailEvents: (nextBatch, nextEnv) => emailEventService.consumeBatch(nextBatch, nextEnv),
 		});
 	},
 	async scheduled(c, env, ctx) {
 		if (c.cron === '*/5 * * * *') {
-			const result = await recoverInboundSync(env);
-			if (result.failed > 0) console.error(`[inbound-sync] recovery failures=${result.failed}`);
+			const [inbound, provisioning] = await Promise.all([
+				recoverInboundSync(env),
+				env.PROVISIONING_QUEUE
+					? dispatchDueProvisioningJobs(env)
+					: Promise.resolve({ dispatched: 0, failed: 0 }),
+			]);
+			if (inbound.failed > 0) console.error(`[inbound-sync] recovery failures=${inbound.failed}`);
+			if (provisioning.failed > 0) console.error(`[provisioning] recovery failures=${provisioning.failed}`);
 			return;
 		}
 		await verifyRecordService.clearRecord({ env })

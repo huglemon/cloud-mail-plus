@@ -2,7 +2,6 @@ import BizError from '../error/biz-error';
 import verifyUtils from '../utils/verify-utils';
 import emailUtils from '../utils/email-utils';
 import userService from './user-service';
-import emailService from './email-service';
 import orm from '../entity/orm';
 import account from '../entity/account';
 import { and, asc, eq, gt, inArray, count, sql, ne, or, lt, desc } from 'drizzle-orm';
@@ -12,6 +11,23 @@ import turnstileService from './turnstile-service';
 import roleService from './role-service';
 import { t } from '../i18n/i18n';
 import verifyRecordService from './verify-record-service';
+import {
+	createAccount,
+	enqueueProvisioningJob,
+	requestAccountAction,
+	restoreAccount,
+} from './account-lifecycle-service';
+
+async function dispatchProvisioning(c, lifecycle) {
+	try {
+		await enqueueProvisioningJob(c.env, lifecycle.provisioning);
+		return { ...lifecycle, queueDispatched: true };
+	} catch (error) {
+		// D1 outbox 已持久化，定时恢复任务会重新投递；HTTP 请求无需回滚成功的本地事务。
+		console.error(`[provisioning] queue dispatch failed job=${lifecycle.provisioning.jobId}`);
+		return { ...lifecycle, queueDispatched: false };
+	}
+}
 
 const accountService = {
 
@@ -88,7 +104,12 @@ const accountService = {
 		}
 
 
-		accountRow = await orm(c).insert(account).values({ email: email, userId: userId, name: emailUtils.getName(email) }).returning().get();
+		const lifecycle = await createAccount(c, {
+			email,
+			userId,
+			name: emailUtils.getName(email),
+		});
+		accountRow = lifecycle.account;
 
 		if (addEmailVerify === settingConst.addEmailVerify.COUNT && !addVerifyOpen) {
 			const row = await verifyRecordService.increaseAddCount(c);
@@ -96,7 +117,7 @@ const accountService = {
 		}
 
 		accountRow.addVerifyOpen = addVerifyOpen
-		return accountRow;
+		return dispatchProvisioning(c, { ...lifecycle, account: accountRow });
 	},
 
 	selectByEmailIncludeDel(c, email) {
@@ -146,6 +167,9 @@ const accountService = {
 
 		const user = await userService.selectById(c, userId);
 		const accountRow = await this.selectById(c, accountId);
+		if (!accountRow || !user) {
+			throw new BizError(t('noUserAccount'), 404);
+		}
 
 		if (accountRow.email === user.email) {
 			throw new BizError(t('delMyAccount'));
@@ -155,10 +179,10 @@ const accountService = {
 			throw new BizError(t('noUserAccount'));
 		}
 
-		await orm(c).update(account).set({ isDel: isDel.DELETE }).where(
-			and(eq(account.userId, userId),
-				eq(account.accountId, accountId)))
-			.run();
+		return dispatchProvisioning(c, await requestAccountAction(c, {
+			accountId,
+			action: 'DELETE',
+		}));
 	},
 
 	selectById(c, accountId) {
@@ -169,16 +193,8 @@ const accountService = {
 	},
 
 	async insert(c, params) {
-		await orm(c).insert(account).values({ ...params }).returning();
-	},
-
-	async insertList(c, list) {
-		await orm(c).insert(account).values(list).run();
-	},
-
-	async physicsDeleteByUserIds(c, userIds) {
-		await emailService.physicsDeleteUserIds(c, userIds);
-		await orm(c).delete(account).where(inArray(account.userId,userIds)).run();
+		const lifecycle = await createAccount(c, params);
+		return dispatchProvisioning(c, lifecycle);
 	},
 
 	async selectUserAccountCountList(c, userIds, del = isDel.NORMAL) {
@@ -199,14 +215,6 @@ const accountService = {
 	async countUserAccount(c, userId) {
 		const { num } = await orm(c).select({num: count()}).from(account).where(and(eq(account.userId, userId),eq(account.isDel, isDel.NORMAL))).get();
 		return num;
-	},
-
-	async restoreByEmail(c, email) {
-		await orm(c).update(account).set({isDel: isDel.NORMAL}).where(eq(account.email, email)).run();
-	},
-
-	async restoreByUserId(c, userId) {
-		await orm(c).update(account).set({isDel: isDel.NORMAL}).where(eq(account.userId, userId)).run();
 	},
 
 	async setName(c, params, userId) {
@@ -240,10 +248,40 @@ const accountService = {
 		return { list, total }
 	},
 
-	async physicsDelete(c, params) {
-		const { accountId } = params
-		await emailService.physicsDeleteByAccountId(c, accountId)
-		await orm(c).delete(account).where(eq(account.accountId, accountId)).run();
+	async physicsDelete(c, params, operatorUserId) {
+		const accountId = Number(params.accountId);
+		if (!Number.isInteger(accountId) || accountId <= 0) {
+			throw new BizError(t('noUserAccount'), 404);
+		}
+
+		const [accountRow, operator] = await Promise.all([
+			orm(c).select().from(account).where(eq(account.accountId, accountId)).get(),
+			userService.selectById(c, operatorUserId),
+		]);
+		if (!accountRow || !operator) {
+			throw new BizError(t('noUserAccount'), 404);
+		}
+
+		const owner = await userService.selectByIdIncludeDel(c, accountRow.userId);
+		if (!owner) {
+			throw new BizError(t('noUserAccount'), 404);
+		}
+
+		const accountEmail = accountRow.email.trim().toLowerCase();
+		const ownerEmail = owner.email.trim().toLowerCase();
+		const adminEmail = String(c.env.admin || '').trim().toLowerCase();
+		if (accountEmail === ownerEmail || accountEmail === adminEmail) {
+			throw new BizError(t('delMyAccount'), 403);
+		}
+
+		return dispatchProvisioning(c, await requestAccountAction(c, {
+			accountId,
+			action: 'DELETE',
+		}));
+	},
+
+	async restore(c, accountId) {
+		return dispatchProvisioning(c, await restoreAccount(c, { accountId }));
 	},
 
 	async setAllReceive(c, params, userId) {

@@ -43,6 +43,8 @@ const STALWART_PROVISIONING_DDL = [
 		attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
 		next_attempt_at TEXT,
 		last_error TEXT NOT NULL DEFAULT '',
+		claim_token TEXT,
+		lease_until TEXT,
 		create_time TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		update_time TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		completed_time TEXT
@@ -82,6 +84,14 @@ const STALWART_PROVISIONING_DDL = [
 export async function migrateStalwartProvisioning(db) {
 	const statements = STALWART_PROVISIONING_DDL.map((statement) => db.prepare(statement));
 	await db.batch(statements);
+	const { results = [] } = await db.prepare('PRAGMA table_info(provisioning_job)').all();
+	const columns = new Set(results.map(({ name }) => name));
+	if (!columns.has('claim_token')) {
+		await db.prepare('ALTER TABLE provisioning_job ADD COLUMN claim_token TEXT').run();
+	}
+	if (!columns.has('lease_until')) {
+		await db.prepare('ALTER TABLE provisioning_job ADD COLUMN lease_until TEXT').run();
+	}
 }
 
 export { STALWART_PROVISIONING_DDL };

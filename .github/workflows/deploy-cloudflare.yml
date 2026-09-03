@@ -69,6 +69,8 @@ jobs:
           required_placeholders=(
             NAME CUSTOM_DOMAIN DOMAIN ADMIN
             D1_DATABASE_ID KV_NAMESPACE_ID R2_BUCKET_NAME
+            MAIL_BRIDGE_URL PROVISIONING_QUEUE_NAME PROVISIONING_DLQ_NAME
+            INBOUND_SYNC_QUEUE_NAME INBOUND_SYNC_DLQ_NAME
           )
 
           for placeholder in "${required_placeholders[@]}"; do
@@ -117,6 +119,12 @@ jobs:
       LINUXDO_CLIENT_SECRET: ${{ secrets.LINUXDO_CLIENT_SECRET || vars.LINUXDO_CLIENT_SECRET }}
       LINUXDO_CALLBACK_URL: ${{ secrets.LINUXDO_CALLBACK_URL || vars.LINUXDO_CALLBACK_URL }}
       LINUXDO_SWITCH: ${{ secrets.LINUXDO_SWITCH || vars.LINUXDO_SWITCH }}
+      MAIL_BRIDGE_URL: ${{ secrets.MAIL_BRIDGE_URL || vars.MAIL_BRIDGE_URL }}
+      MAIL_BRIDGE_HMAC_KEY: ${{ secrets.MAIL_BRIDGE_HMAC_KEY }}
+      PROVISIONING_QUEUE_NAME: ${{ secrets.PROVISIONING_QUEUE_NAME || vars.PROVISIONING_QUEUE_NAME }}
+      PROVISIONING_DLQ_NAME: ${{ secrets.PROVISIONING_DLQ_NAME || vars.PROVISIONING_DLQ_NAME }}
+      INBOUND_SYNC_QUEUE_NAME: ${{ secrets.INBOUND_SYNC_QUEUE_NAME || vars.INBOUND_SYNC_QUEUE_NAME }}
+      INBOUND_SYNC_DLQ_NAME: ${{ secrets.INBOUND_SYNC_DLQ_NAME || vars.INBOUND_SYNC_DLQ_NAME }}
 
     steps:
       - name: 🚚 检出代码仓库 / Checkout repository
@@ -153,6 +161,9 @@ jobs:
             NAME CUSTOM_DOMAIN DOMAIN ADMIN JWT_SECRET
             CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
             D1_DATABASE_ID KV_NAMESPACE_ID R2_BUCKET_NAME
+            MAIL_BRIDGE_URL MAIL_BRIDGE_HMAC_KEY
+            PROVISIONING_QUEUE_NAME PROVISIONING_DLQ_NAME
+            INBOUND_SYNC_QUEUE_NAME INBOUND_SYNC_DLQ_NAME
           )
 
           for variable in "${required_vars[@]}"; do
@@ -192,6 +203,11 @@ jobs:
             LINUXDO_CLIENT_ID: process.env.LINUXDO_CLIENT_ID,
             LINUXDO_CALLBACK_URL: process.env.LINUXDO_CALLBACK_URL,
             LINUXDO_SWITCH: process.env.LINUXDO_SWITCH,
+            MAIL_BRIDGE_URL: process.env.MAIL_BRIDGE_URL,
+            PROVISIONING_QUEUE_NAME: process.env.PROVISIONING_QUEUE_NAME,
+            PROVISIONING_DLQ_NAME: process.env.PROVISIONING_DLQ_NAME,
+            INBOUND_SYNC_QUEUE_NAME: process.env.INBOUND_SYNC_QUEUE_NAME,
+            INBOUND_SYNC_DLQ_NAME: process.env.INBOUND_SYNC_DLQ_NAME,
           };
 
           for (const [name, value] of Object.entries(replacements)) {
@@ -236,6 +252,9 @@ jobs:
 
           printf '%s' "$JWT_SECRET" \
             | pnpm wrangler secret put jwt_secret --name "$NAME"
+
+          printf '%s' "$MAIL_BRIDGE_HMAC_KEY" \
+            | pnpm wrangler secret put MAIL_BRIDGE_HMAC_KEY --name "$NAME"
 
           if [ -n "${LINUXDO_CLIENT_ID:-}" ] && [ -n "${LINUXDO_CLIENT_SECRET:-}" ]; then
             printf '%s' "$LINUXDO_CLIENT_SECRET" \

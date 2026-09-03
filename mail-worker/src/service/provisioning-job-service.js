@@ -1,6 +1,7 @@
 const DEFAULT_BASE_DELAY_MS = 30_000;
 const DEFAULT_MAX_DELAY_MS = 3_600_000;
 const DEFAULT_MAX_ATTEMPTS = 8;
+const DEFAULT_LEASE_MS = 60_000;
 const MAX_ERROR_LENGTH = 1_000;
 
 const ACTION_RUNNING_STATE = {
@@ -47,6 +48,8 @@ function mapJob(row) {
 		attempts: row.attempts,
 		nextAttemptAt: row.next_attempt_at,
 		lastError: row.last_error,
+		claimToken: row.claim_token,
+		leaseUntil: row.lease_until,
 	};
 }
 
@@ -90,7 +93,7 @@ export function sanitizeProvisioningError(error) {
 export async function getProvisioningJob(db, jobId) {
 	return mapJob(await db.prepare(`
 		SELECT job_id, account_id, action, generation, idempotency_key,
-		       status, attempts, next_attempt_at, last_error
+		       status, attempts, next_attempt_at, last_error, claim_token, lease_until
 		FROM provisioning_job
 		WHERE job_id = ?
 	`).bind(jobId).first());
@@ -99,13 +102,18 @@ export async function getProvisioningJob(db, jobId) {
 export async function getProvisioningJobByKey(db, idempotencyKey) {
 	return mapJob(await db.prepare(`
 		SELECT job_id, account_id, action, generation, idempotency_key,
-		       status, attempts, next_attempt_at, last_error
+		       status, attempts, next_attempt_at, last_error, claim_token, lease_until
 		FROM provisioning_job
 		WHERE idempotency_key = ?
 	`).bind(idempotencyKey).first());
 }
 
-export async function claimProvisioningJob(db, { jobId, now = new Date() }) {
+export async function claimProvisioningJob(db, {
+	jobId,
+	now = new Date(),
+	leaseMs = DEFAULT_LEASE_MS,
+	claimToken = crypto.randomUUID(),
+}) {
 	const job = await getProvisioningJob(db, jobId);
 	if (!job) throw new Error(`Provisioning job not found: ${jobId}`);
 
@@ -117,28 +125,34 @@ export async function claimProvisioningJob(db, { jobId, now = new Date() }) {
 	if (!link || link.generation !== expectedGeneration) {
 		await db.prepare(`
 			UPDATE provisioning_job
-			SET status = 'CANCELLED_STALE', update_time = ?
+			SET status = 'CANCELLED_STALE', claim_token = NULL, lease_until = NULL, update_time = ?
 			WHERE job_id = ? AND status <> 'CANCELLED_STALE'
 		`).bind(toTimestamp(now), jobId).run();
 		return { claimed: false, reason: 'STALE_GENERATION', jobId };
 	}
 
-	const timestamp = toTimestamp(now);
+	if (!Number.isFinite(leaseMs) || leaseMs <= 0) throw new TypeError('leaseMs must be greater than zero');
+	if (typeof claimToken !== 'string' || !claimToken) throw new TypeError('claimToken is required');
+	const claimedAt = asDate(now);
+	const timestamp = claimedAt.toISOString();
+	const leaseUntil = new Date(claimedAt.getTime() + leaseMs).toISOString();
 	const updateJob = db.prepare(`
 		UPDATE provisioning_job
-		SET status = 'RUNNING', next_attempt_at = NULL, update_time = ?
+		SET status = 'RUNNING', next_attempt_at = NULL, claim_token = ?, lease_until = ?, update_time = ?
 		WHERE job_id = ?
 		  AND generation = ?
-		  AND status IN ('PENDING', 'RETRY_WAIT')
-		  AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
-	`).bind(timestamp, jobId, expectedGeneration, timestamp);
+		  AND (
+			(status IN ('PENDING', 'RETRY_WAIT') AND (next_attempt_at IS NULL OR next_attempt_at <= ?))
+			OR (status = 'RUNNING' AND lease_until IS NOT NULL AND lease_until <= ?)
+		  )
+	`).bind(claimToken, leaseUntil, timestamp, jobId, expectedGeneration, timestamp, timestamp);
 	const updateLink = db.prepare(`
 		UPDATE mail_principal_link
 		SET actual_state = ?, update_time = ?
 		WHERE account_id = ? AND generation = ?
 		  AND EXISTS (
 			SELECT 1 FROM provisioning_job
-			WHERE job_id = ? AND status = 'RUNNING' AND update_time = ?
+			WHERE job_id = ? AND status = 'RUNNING' AND claim_token = ?
 		  )
 	`).bind(
 		ACTION_RUNNING_STATE[job.action] ?? 'PROVISIONING',
@@ -146,18 +160,19 @@ export async function claimProvisioningJob(db, { jobId, now = new Date() }) {
 		job.accountId,
 		expectedGeneration,
 		jobId,
-		timestamp,
+		claimToken,
 	);
 	const [jobResult] = await db.batch([updateJob, updateLink]);
 
 	if (changesOf(jobResult) !== 1) {
 		return { claimed: false, reason: 'NOT_CLAIMABLE', jobId };
 	}
-	return { claimed: true, jobId, accountId: job.accountId, action: job.action, generation: expectedGeneration };
+	return { claimed: true, claimToken, leaseUntil, jobId, accountId: job.accountId, action: job.action, generation: expectedGeneration };
 }
 
 export async function recordProvisioningFailure(db, {
 	jobId,
+	claimToken,
 	error,
 	now = new Date(),
 	baseDelayMs = DEFAULT_BASE_DELAY_MS,
@@ -166,7 +181,7 @@ export async function recordProvisioningFailure(db, {
 }) {
 	const job = await getProvisioningJob(db, jobId);
 	if (!job) throw new Error(`Provisioning job not found: ${jobId}`);
-	if (job.status !== 'RUNNING') {
+	if (job.status !== 'RUNNING' || job.claimToken !== claimToken) {
 		throw new Error(`Provisioning job is not running: ${jobId}`);
 	}
 	if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
@@ -178,9 +193,9 @@ export async function recordProvisioningFailure(db, {
 	if (!link || link.generation !== job.generation) {
 		await db.prepare(`
 			UPDATE provisioning_job
-			SET status = 'CANCELLED_STALE', update_time = ?
-			WHERE job_id = ? AND status = 'RUNNING'
-		`).bind(toTimestamp(now), jobId).run();
+			SET status = 'CANCELLED_STALE', claim_token = NULL, lease_until = NULL, update_time = ?
+			WHERE job_id = ? AND status = 'RUNNING' AND claim_token = ?
+		`).bind(toTimestamp(now), jobId, claimToken).run();
 		return { jobId, status: 'CANCELLED_STALE', attempts: job.attempts };
 	}
 
@@ -197,9 +212,10 @@ export async function recordProvisioningFailure(db, {
 	const [jobResult] = await db.batch([
 		db.prepare(`
 			UPDATE provisioning_job
-			SET status = ?, attempts = ?, next_attempt_at = ?, last_error = ?, update_time = ?
-			WHERE job_id = ? AND generation = ? AND status = 'RUNNING'
-		`).bind(status, attempts, nextAttemptAt, lastError, updateTime, jobId, job.generation),
+			SET status = ?, attempts = ?, next_attempt_at = ?, last_error = ?,
+				claim_token = NULL, lease_until = NULL, update_time = ?
+			WHERE job_id = ? AND generation = ? AND status = 'RUNNING' AND claim_token = ?
+		`).bind(status, attempts, nextAttemptAt, lastError, updateTime, jobId, job.generation, claimToken),
 		db.prepare(`
 			UPDATE mail_principal_link
 			SET actual_state = ?, last_error = ?, retry_at = ?, update_time = ?
@@ -229,12 +245,13 @@ export async function recordProvisioningFailure(db, {
 
 export async function recordProvisioningSuccess(db, {
 	jobId,
+	claimToken,
 	principalId = null,
 	now = new Date(),
 }) {
 	const job = await getProvisioningJob(db, jobId);
 	if (!job) throw new Error(`Provisioning job not found: ${jobId}`);
-	if (job.status !== 'RUNNING') {
+	if (job.status !== 'RUNNING' || job.claimToken !== claimToken) {
 		throw new Error(`Provisioning job is not running: ${jobId}`);
 	}
 	const expectedGeneration = job.generation;
@@ -248,9 +265,9 @@ export async function recordProvisioningSuccess(db, {
 	if (!link || link.generation !== expectedGeneration) {
 		await db.prepare(`
 			UPDATE provisioning_job
-			SET status = 'CANCELLED_STALE', update_time = ?
-			WHERE job_id = ? AND status <> 'SUCCEEDED'
-		`).bind(toTimestamp(now), jobId).run();
+			SET status = 'CANCELLED_STALE', claim_token = NULL, lease_until = NULL, update_time = ?
+			WHERE job_id = ? AND status = 'RUNNING' AND claim_token = ?
+		`).bind(toTimestamp(now), jobId, claimToken).run();
 		return { succeeded: false, reason: 'STALE_GENERATION', jobId };
 	}
 	const resolvedPrincipalId = principalId ?? link.stalwart_principal_id;
@@ -264,9 +281,9 @@ export async function recordProvisioningSuccess(db, {
 		db.prepare(`
 			UPDATE provisioning_job
 			SET status = 'SUCCEEDED', next_attempt_at = NULL, last_error = '',
-				update_time = ?, completed_time = ?
-			WHERE job_id = ? AND generation = ? AND status = 'RUNNING'
-		`).bind(timestamp, timestamp, jobId, expectedGeneration),
+				claim_token = NULL, lease_until = NULL, update_time = ?, completed_time = ?
+			WHERE job_id = ? AND generation = ? AND status = 'RUNNING' AND claim_token = ?
+		`).bind(timestamp, timestamp, jobId, expectedGeneration, claimToken),
 		db.prepare(`
 			UPDATE mail_principal_link
 			SET stalwart_principal_id = CASE
@@ -309,12 +326,13 @@ export async function recordProvisioningSuccess(db, {
 
 export async function recordProvisioningPermanentFailure(db, {
 	jobId,
+	claimToken,
 	error,
 	now = new Date(),
 }) {
 	const job = await getProvisioningJob(db, jobId);
 	if (!job) throw new Error(`Provisioning job not found: ${jobId}`);
-	if (job.status !== 'RUNNING') {
+	if (job.status !== 'RUNNING' || job.claimToken !== claimToken) {
 		throw new Error(`Provisioning job is not running: ${jobId}`);
 	}
 	const timestamp = toTimestamp(now);
@@ -325,9 +343,9 @@ export async function recordProvisioningPermanentFailure(db, {
 	if (!link || link.generation !== job.generation) {
 		await db.prepare(`
 			UPDATE provisioning_job
-			SET status = 'CANCELLED_STALE', update_time = ?
-			WHERE job_id = ? AND status = 'RUNNING'
-		`).bind(timestamp, jobId).run();
+			SET status = 'CANCELLED_STALE', claim_token = NULL, lease_until = NULL, update_time = ?
+			WHERE job_id = ? AND status = 'RUNNING' AND claim_token = ?
+		`).bind(timestamp, jobId, claimToken).run();
 		return { jobId, status: 'CANCELLED_STALE', attempts: job.attempts };
 	}
 
@@ -335,9 +353,9 @@ export async function recordProvisioningPermanentFailure(db, {
 		db.prepare(`
 			UPDATE provisioning_job
 			SET status = 'FAILED_MANUAL', next_attempt_at = NULL,
-				last_error = ?, update_time = ?
-			WHERE job_id = ? AND generation = ? AND status = 'RUNNING'
-		`).bind(lastError, timestamp, jobId, job.generation),
+				last_error = ?, claim_token = NULL, lease_until = NULL, update_time = ?
+			WHERE job_id = ? AND generation = ? AND status = 'RUNNING' AND claim_token = ?
+		`).bind(lastError, timestamp, jobId, job.generation, claimToken),
 		db.prepare(`
 			UPDATE mail_principal_link
 			SET actual_state = 'FAILED_MANUAL', last_error = ?, retry_at = NULL,
@@ -360,13 +378,14 @@ export async function listDueProvisioningJobs(db, { now = new Date(), limit = 20
 	const normalizedLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
 	const { results = [] } = await db.prepare(`
 		SELECT job_id, account_id, action, generation, idempotency_key,
-		       status, attempts, next_attempt_at, last_error
+		       status, attempts, next_attempt_at, last_error, claim_token, lease_until
 		FROM provisioning_job
 		WHERE status = 'PENDING'
 		   OR (status = 'RETRY_WAIT' AND next_attempt_at <= ?)
+		   OR (status = 'RUNNING' AND lease_until IS NOT NULL AND lease_until <= ?)
 		ORDER BY create_time ASC
 		LIMIT ?
-	`).bind(toTimestamp(now), normalizedLimit).all();
+	`).bind(toTimestamp(now), toTimestamp(now), normalizedLimit).all();
 	return results.map(mapJob);
 }
 

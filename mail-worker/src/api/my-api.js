@@ -14,8 +14,7 @@ app.put('/my/resetPassword', async (c) => {
 });
 
 app.delete('/my/delete', async (c) => {
-	await userService.delete(c, userContext.getUserId(c));
-	return c.json(result.ok());
+	const lifecycle = await userService.delete(c, userContext.getUserId(c));
+	return c.json(result.ok(lifecycle), 202);
 });
-
 

@@ -9,13 +9,13 @@ app.get('/account/list', async (c) => {
 });
 
 app.delete('/account/delete', async (c) => {
-	await accountService.delete(c, c.req.query(), userContext.getUserId(c));
-	return c.json(result.ok());
+	const lifecycle = await accountService.delete(c, c.req.query(), userContext.getUserId(c));
+	return c.json(result.ok(lifecycle), 202);
 });
 
 app.post('/account/add', async (c) => {
 	const account = await accountService.add(c, await c.req.json(), userContext.getUserId(c));
-	return c.json(result.ok(account));
+	return c.json(result.ok(account), 202);
 });
 
 app.put('/account/setName', async (c) => {

@@ -5,8 +5,8 @@ import userContext from '../security/user-context';
 import accountService from '../service/account-service';
 
 app.delete('/user/delete', async (c) => {
-	await userService.physicsDelete(c, c.req.query());
-	return c.json(result.ok());
+	const lifecycle = await userService.physicsDelete(c, c.req.query());
+	return c.json(result.ok(lifecycle), 202);
 });
 
 app.put('/user/setPwd', async (c) => {
@@ -15,8 +15,8 @@ app.put('/user/setPwd', async (c) => {
 });
 
 app.put('/user/setStatus', async (c) => {
-	await userService.setStatus(c, await c.req.json());
-	return c.json(result.ok());
+	const lifecycle = await userService.setStatus(c, await c.req.json());
+	return c.json(result.ok(lifecycle), 202);
 });
 
 app.put('/user/setType', async (c) => {
@@ -30,8 +30,8 @@ app.get('/user/list', async (c) => {
 });
 
 app.post('/user/add', async (c) => {
-	await userService.add(c, await c.req.json());
-	return c.json(result.ok());
+	const lifecycle = await userService.add(c, await c.req.json());
+	return c.json(result.ok(lifecycle), 202);
 });
 
 app.put('/user/resetSendCount', async (c) => {
@@ -40,8 +40,8 @@ app.put('/user/resetSendCount', async (c) => {
 });
 
 app.put('/user/restore', async (c) => {
-	await userService.restore(c, await c.req.json());
-	return c.json(result.ok());
+	const lifecycle = await userService.restore(c, await c.req.json());
+	return c.json(result.ok(lifecycle), 202);
 });
 
 app.get('/user/allAccount', async (c) => {
@@ -50,8 +50,6 @@ app.get('/user/allAccount', async (c) => {
 });
 
 app.delete('/user/deleteAccount', async (c) => {
-	await accountService.physicsDelete(c, c.req.query());
-	return c.json(result.ok());
+	const lifecycle = await accountService.physicsDelete(c, c.req.query(), userContext.getUserId(c));
+	return c.json(result.ok(lifecycle), 202);
 });
-
-

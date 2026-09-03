@@ -128,6 +128,21 @@ describe('Stalwart provisioning migration', () => {
 		`).get()).toMatchObject({ desired_state: 'ACTIVE', actual_state: 'ACTIVE' });
 	});
 
+	it('upgrades a legacy provisioning_job table with lease fencing columns', async () => {
+		testDb.sqlite.exec(`
+			CREATE TABLE provisioning_job (
+				job_id TEXT PRIMARY KEY, account_id INTEGER NOT NULL, action TEXT NOT NULL,
+				generation INTEGER NOT NULL, idempotency_key TEXT NOT NULL, status TEXT NOT NULL,
+				attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at TEXT, last_error TEXT,
+				create_time TEXT, update_time TEXT, completed_time TEXT
+			)
+		`);
+		await runMigration();
+		const columns = testDb.sqlite.prepare('PRAGMA table_info(provisioning_job)').all().map(({ name }) => name);
+		expect(columns).toEqual(expect.arrayContaining(['claim_token', 'lease_until']));
+		await expect(runMigration()).resolves.toBeUndefined();
+	});
+
 	it('backfills historical active accounts as UNMANAGED without creating jobs', async () => {
 		seedAccount({ accountId: 1, email: 'existing@charcoalgo.com' });
 		await runMigration();

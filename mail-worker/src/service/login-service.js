@@ -128,9 +128,15 @@ const loginService = {
 
 		const { salt, hash } = await saltHashUtils.hashPassword(password);
 
-		const userId = await userService.insert(c, { email, regKeyId,password: hash, salt, type: type || defType });
-
-		await accountService.insert(c, { userId: userId, email, name: emailUtils.getName(email) });
+		const lifecycle = await userService.createWithAccount(c, {
+			email,
+			regKeyId,
+			passwordHash: hash,
+			salt,
+			type: type || defType,
+			name: emailUtils.getName(email),
+		});
+		const { userId } = lifecycle;
 
 		await userService.updateUserInfo(c, userId, true);
 
@@ -147,10 +153,10 @@ const loginService = {
 
 		if (registerVerify === settingConst.registerVerify.COUNT && !regVerifyOpen) {
 			const row = await verifyRecordService.increaseRegCount(c);
-			return {regVerifyOpen: row.count >= regVerifyCount}
+			return {regVerifyOpen: row.count >= regVerifyCount, ...lifecycle}
 		}
 
-		return {regVerifyOpen}
+		return {regVerifyOpen, ...lifecycle}
 
 	},
 

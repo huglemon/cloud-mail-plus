@@ -2,18 +2,16 @@ import BizError from '../error/biz-error';
 import orm from '../entity/orm';
 import { v4 as uuidv4 } from 'uuid';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
-import saltHashUtils from '../utils/crypto-utils';
 import cryptoUtils from '../utils/crypto-utils';
-import emailUtils from '../utils/email-utils';
 import roleService from './role-service';
-import verifyUtils from '../utils/verify-utils';
 import { t } from '../i18n/i18n';
-import reqUtils from '../utils/req-utils';
-import dayjs from 'dayjs';
 import { isDel, roleConst } from '../const/entity-const';
 import email from '../entity/email';
 import userService from './user-service';
 import KvConst from '../const/kv-const';
+import verifyUtils from '../utils/verify-utils';
+import emailUtils from '../utils/email-utils';
+import accountService from './account-service';
 
 const publicService = {
 
@@ -97,67 +95,47 @@ const publicService = {
 	async addUser(c, params) {
 		const { list } = params;
 
-		if (list.length === 0) return;
-
-		for (const emailRow of list) {
-			if (!verifyUtils.isEmail(emailRow.email)) {
-				throw new BizError(t('notEmail'));
-			}
-
-			if (!c.env.domain.includes(emailUtils.getDomain(emailRow.email))) {
-				throw new BizError(t('notEmailDomain'));
-			}
-
-			const { salt, hash } = await saltHashUtils.hashPassword(
-				emailRow.password || cryptoUtils.genRandomPwd()
-			);
-
-			emailRow.salt = salt;
-			emailRow.hash = hash;
-		}
-
-
-		const activeIp = reqUtils.getIp(c);
-		const { os, browser, device } = reqUtils.getUserAgent(c);
-		const activeTime = dayjs().format('YYYY-MM-DD HH:mm:ss');
+		if (!Array.isArray(list) || list.length === 0) return [];
 
 		const roleList = await roleService.roleSelectUse(c);
 		const defRole = roleList.find(roleRow => roleRow.isDefault === roleConst.isDefault.OPEN);
-
-		const userList = [];
-
-		for (const emailRow of list) {
-			let { email, hash, salt, roleName } = emailRow;
+		if (!defRole) throw new BizError(t('roleNotExist'));
+		const seen = new Set();
+		const prepared = list.map((emailRow) => {
+			const emailAddress = String(emailRow.email || '').trim().toLowerCase();
+			if (!verifyUtils.isEmail(emailAddress)) throw new BizError(t('notEmail'));
+			if (!c.env.domain.includes(emailUtils.getDomain(emailAddress))) {
+				throw new BizError(t('notEmailDomain'));
+			}
+			if (seen.has(emailAddress)) throw new BizError(t('emailExistDatabase'));
+			seen.add(emailAddress);
+			const password = emailRow.password || cryptoUtils.genRandomPwd();
+			if (typeof password !== 'string' || password.length < 6 || password.length > 128) {
+				throw new BizError(t('pwdMinLength'));
+			}
 			let type = defRole.roleId;
-
-			if (roleName) {
-				const roleRow = roleList.find(role => role.name === roleName);
-				type = roleRow ? roleRow.roleId : type;
+			if (emailRow.roleName) {
+				const roleRow = roleList.find(role => role.name === emailRow.roleName);
+				if (!roleRow) throw new BizError(t('roleNotExist'));
+				type = roleRow.roleId;
 			}
+			return { email: emailAddress, password, type };
+		});
 
-			const userSql = `INSERT INTO user (email, password, salt, type, os, browser, active_ip, create_ip, device, active_time, create_time)
-			VALUES ('${email}', '${hash}', '${salt}', '${type}', '${os}', '${browser}', '${activeIp}', '${activeIp}', '${device}', '${activeTime}', '${activeTime}')`
-
-			const accountSql = `INSERT INTO account (email, name, user_id)
-			VALUES ('${email}', '${emailUtils.getName(email)}', 0);`;
-
-			userList.push(c.env.db.prepare(userSql));
-			userList.push(c.env.db.prepare(accountSql));
-
-		}
-
-		userList.push(c.env.db.prepare(`UPDATE account SET user_id = (SELECT user_id FROM user WHERE user.email = account.email) WHERE user_id = 0;`))
-
-		try {
-			await c.env.db.batch(userList);
-		} catch (e) {
-			if(e.message.includes('SQLITE_CONSTRAINT')) {
-				throw new BizError(t('emailExistDatabase'))
-			} else {
-				throw e
+		const created = [];
+		for (const row of prepared) {
+			const existing = await accountService.selectByEmailIncludeDel(c, row.email);
+			if (existing) {
+				created.push({ email: row.email, status: 'EXISTS', account: existing });
+				continue;
+			}
+			try {
+				created.push({ email: row.email, status: 'PENDING', lifecycle: await userService.add(c, row) });
+			} catch {
+				created.push({ email: row.email, status: 'FAILED' });
 			}
 		}
-
+		return created;
 	},
 
 	async genToken(c, params) {

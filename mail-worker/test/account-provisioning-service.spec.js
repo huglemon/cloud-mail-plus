@@ -47,6 +47,8 @@ beforeEach(() => {
 			attempts INTEGER NOT NULL DEFAULT 0,
 			next_attempt_at TEXT,
 			last_error TEXT,
+			claim_token TEXT,
+			lease_until TEXT,
 			create_time TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			update_time TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			completed_time TEXT
@@ -92,21 +94,23 @@ describe('account provisioning state machine', () => {
 			generation: 1,
 		});
 		const now = new Date('2026-09-03T00:00:00.000Z');
-		await claimProvisioningJob(testDb.d1, { jobId, now });
+		const firstClaim = await claimProvisioningJob(testDb.d1, { jobId, now });
 
 		const first = await recordProvisioningFailure(testDb.d1, {
 			jobId,
+			claimToken: firstClaim.claimToken,
 			now,
 			baseDelayMs: 1_000,
 			maxAttempts: 3,
 			error: new Error('bridge unavailable'),
 		});
-		await claimProvisioningJob(testDb.d1, {
+		const secondClaim = await claimProvisioningJob(testDb.d1, {
 			jobId,
 			now: new Date(first.nextAttemptAt),
 		});
 		const second = await recordProvisioningFailure(testDb.d1, {
 			jobId,
+			claimToken: secondClaim.claimToken,
 			now: new Date(first.nextAttemptAt),
 			baseDelayMs: 1_000,
 			maxAttempts: 3,
@@ -129,9 +133,10 @@ describe('account provisioning state machine', () => {
 
 		let now = new Date('2026-09-03T00:00:00.000Z');
 		for (let attempt = 1; attempt <= 3; attempt += 1) {
-			await claimProvisioningJob(testDb.d1, { jobId, now });
+			const claim = await claimProvisioningJob(testDb.d1, { jobId, now });
 			const failure = await recordProvisioningFailure(testDb.d1, {
 				jobId,
+				claimToken: claim.claimToken,
 				now,
 				baseDelayMs: 1_000,
 				maxAttempts: 3,
@@ -152,10 +157,11 @@ describe('account provisioning state machine', () => {
 			generation: 1,
 		});
 
-		await expect(claimProvisioningJob(testDb.d1, { jobId }))
-			.resolves.toMatchObject({ claimed: true, action: 'CREATE' });
+		const claim = await claimProvisioningJob(testDb.d1, { jobId });
+		expect(claim).toMatchObject({ claimed: true, action: 'CREATE' });
 		await expect(recordProvisioningSuccess(testDb.d1, {
 			jobId,
+			claimToken: claim.claimToken,
 			principalId: 'principal-1',
 		})).resolves.toMatchObject({ succeeded: true, actualState: 'ACTIVE' });
 
@@ -209,14 +215,37 @@ describe('account provisioning state machine', () => {
 			.toBe('RUNNING');
 	});
 
+	it('reclaims an expired RUNNING lease and fences the stale worker', async () => {
+		const { jobId } = await requestProvisioning(testDb.d1, {
+			accountId: 1, action: 'CREATE', generation: 1,
+		});
+		const started = new Date('2026-09-03T00:00:00.000Z');
+		const first = await claimProvisioningJob(testDb.d1, {
+			jobId, now: started, leaseMs: 1_000, claimToken: 'worker-1',
+		});
+		await expect(claimProvisioningJob(testDb.d1, {
+			jobId, now: new Date(started.getTime() + 999), claimToken: 'worker-2',
+		})).resolves.toMatchObject({ claimed: false });
+		const second = await claimProvisioningJob(testDb.d1, {
+			jobId, now: new Date(started.getTime() + 1_000), claimToken: 'worker-2',
+		});
+		expect(second).toMatchObject({ claimed: true, claimToken: 'worker-2' });
+		await expect(recordProvisioningSuccess(testDb.d1, {
+			jobId, claimToken: first.claimToken, principalId: 'stale-principal',
+		})).rejects.toThrow('not running');
+		await expect(recordProvisioningSuccess(testDb.d1, {
+			jobId, claimToken: second.claimToken, principalId: 'principal-2',
+		})).resolves.toMatchObject({ succeeded: true });
+	});
+
 	it('does not let a late permanent failure overwrite a successful principal', async () => {
 		const { jobId } = await requestProvisioning(testDb.d1, {
 			accountId: 1,
 			action: 'CREATE',
 			generation: 1,
 		});
-		await claimProvisioningJob(testDb.d1, { jobId });
-		await recordProvisioningSuccess(testDb.d1, { jobId, principalId: 'principal-1' });
+		const claim = await claimProvisioningJob(testDb.d1, { jobId });
+		await recordProvisioningSuccess(testDb.d1, { jobId, claimToken: claim.claimToken, principalId: 'principal-1' });
 
 		await expect(recordProvisioningPermanentFailure(testDb.d1, {
 			jobId,
@@ -262,9 +291,9 @@ describe('account provisioning state machine', () => {
 			action: 'RECONCILE',
 			generation: 1,
 		});
-		await claimProvisioningJob(testDb.d1, { jobId });
+		const claim = await claimProvisioningJob(testDb.d1, { jobId });
 
-		await expect(recordProvisioningSuccess(testDb.d1, { jobId }))
+		await expect(recordProvisioningSuccess(testDb.d1, { jobId, claimToken: claim.claimToken }))
 			.rejects.toThrow('principalId is required after RECONCILE');
 		expect(testDb.sqlite.prepare(`
 			SELECT stalwart_principal_id, actual_state

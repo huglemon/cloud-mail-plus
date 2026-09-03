@@ -5,6 +5,7 @@ import saltHashUtils from '../utils/crypto-utils';
 import orm from '../entity/orm';
 import user from '../entity/user';
 import { eq } from 'drizzle-orm';
+import KvConst from '../const/kv-const';
 
 app.get('/init/:secret', (c) => {
 	return dbInit.init(c);
@@ -37,6 +38,7 @@ app.post('/reset-admin/:secret', async (c) => {
 
 	const { salt, hash } = await saltHashUtils.hashPassword(newPassword);
 	await orm(c).update(user).set({ password: hash, salt }).where(eq(user.userId, adminUser.userId)).run();
+	await c.env.kv.delete(KvConst.AUTH_INFO + adminUser.userId);
 
 	return c.json({ success: true, email: adminEmail, message: 'Password reset successfully' });
 })
