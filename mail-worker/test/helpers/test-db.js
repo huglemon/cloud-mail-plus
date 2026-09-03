@@ -28,6 +28,11 @@ export function createTestDb() {
 			unread INTEGER NOT NULL DEFAULT 0,
 			create_time TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			ai_metadata TEXT NOT NULL DEFAULT '',
+			raw_key TEXT,
+			source_key TEXT,
+			stalwart_sync_status TEXT NOT NULL DEFAULT 'NOT_QUEUED',
+			stalwart_sync_error TEXT NOT NULL DEFAULT '',
+			ingest_state TEXT NOT NULL DEFAULT 'LEGACY',
 			is_del INTEGER NOT NULL DEFAULT 0
 		);
 		CREATE TABLE email_translation (
@@ -90,6 +95,12 @@ export function createD1Adapter(sqlite) {
 			},
 			all() {
 				return { results: sqlite.prepare(sql).all(...values) };
+			},
+			raw(options = {}) {
+				const statement = sqlite.prepare(sql);
+				const rows = statement.raw(true).all(...values);
+				if (!options.columnNames) return rows;
+				return [statement.columns().map(({ name }) => name), ...rows];
 			},
 		};
 	};

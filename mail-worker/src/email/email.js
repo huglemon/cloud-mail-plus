@@ -10,6 +10,7 @@ import emailUtils from '../utils/email-utils';
 import roleService from '../service/role-service';
 import userService from '../service/user-service';
 import telegramService from '../service/telegram-service';
+import { readRawMimeBytes, storeRawEmail } from '../service/raw-email-service';
 
 export async function email(message, env, ctx) {
 
@@ -33,16 +34,7 @@ export async function email(message, env, ctx) {
 		}
 
 
-		const reader = message.raw.getReader();
-		let content = '';
-
-		while (true) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			content += new TextDecoder().decode(value);
-		}
-
-		const email = await PostalMime.parse(content);
+		const rawMime = await readRawMimeBytes(message.raw);
 
 		let account = await accountService.selectByEmailIncludeDel({ env: env }, message.to);
 
@@ -59,6 +51,20 @@ export async function email(message, env, ctx) {
 			message.setReject('Recipient not found');
 			return;
 		}
+
+		const canonicalAccountEmail = (account?.email || message.to).trim().toLowerCase();
+		const dateHeader = message.headers?.get?.('date');
+		const parsedDate = dateHeader ? new Date(dateHeader) : null;
+		const receivedAt = parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate : new Date(0);
+		const rawStored = await storeRawEmail({
+			bucket: env.r2,
+			canonicalAccountEmail,
+			raw: rawMime,
+			receivedAt,
+		});
+
+		// 原始字节必须先可靠落盘；解析失败时仍可从 R2 重放或排查。
+		const email = await PostalMime.parse(rawMime);
 
 		let userRow = {}
 
@@ -105,6 +111,11 @@ export async function email(message, env, ctx) {
 			messageId: email.messageId,
 			userId: account ? account.userId : 0,
 			accountId: account ? account.accountId : 0,
+			rawKey: rawStored.rawKey,
+			sourceKey: rawStored.sourceKey,
+			stalwartSyncStatus: account ? 'PENDING' : 'SKIPPED',
+			stalwartSyncError: '',
+			ingestState: 'RAW_STORED',
 			isDel: isDel.DELETE,
 			status: emailConst.status.SAVING
 		};
@@ -112,10 +123,11 @@ export async function email(message, env, ctx) {
 		const attachments = [];
 		const cidAttachments = [];
 
-		for (let item of email.attachments) {
+		for (const [mimePartIndex, item] of email.attachments.entries()) {
 			let attachment = { ...item };
 			attachment.key = constant.ATTACHMENT_PREFIX + await fileUtils.getBuffHash(attachment.content) + fileUtils.getExtFileName(item.filename);
 			attachment.size = item.content.length ?? item.content.byteLength;
+			attachment.mimePartIndex = mimePartIndex;
 			attachments.push(attachment);
 			if (attachment.contentId) {
 				cidAttachments.push(attachment);
@@ -123,6 +135,7 @@ export async function email(message, env, ctx) {
 		}
 
 		let emailRow = await emailService.receive({ env }, params, cidAttachments, r2Domain);
+		if (emailRow.duplicate && emailRow.status !== emailConst.status.SAVING) return;
 
 		attachments.forEach(attachment => {
 			attachment.emailId = emailRow.emailId;
@@ -130,15 +143,12 @@ export async function email(message, env, ctx) {
 			attachment.accountId = emailRow.accountId;
 		});
 
-		try {
-			if (attachments.length > 0) {
-				await attService.addAtt({ env }, attachments);
-			}
-		} catch (e) {
-			console.error(e);
+		if (attachments.length > 0) {
+			await attService.addAtt({ env }, attachments);
 		}
 
 		emailRow = await emailService.completeReceive({ env }, account ? emailConst.status.RECEIVE : emailConst.status.NOONE, emailRow.emailId);
+		if (!emailRow) throw new Error('Email cannot be completed before raw MIME is stored');
 
 		// AI auto-draft hook (no-op if user has agent.autoDraft disabled or bindings missing)
 		try {

@@ -1,7 +1,7 @@
 import orm from '../entity/orm';
 import email from '../entity/email';
 import { attConst, emailConst, isDel, settingConst } from '../const/entity-const';
-import { and, desc, eq, gt, inArray, lt, count, asc, sql, ne, or, like, lte, gte } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, lt, count, asc, sql, ne, or, like, lte, gte, isNotNull } from 'drizzle-orm';
 import { star } from '../entity/star';
 import { emailTranslation } from '../entity/email-translation';
 import settingService from './setting-service';
@@ -145,9 +145,19 @@ const emailService = {
 			.run();
 	},
 
-	receive(c, params, cidAttList, r2domain) {
+	async receive(c, params, cidAttList, r2domain) {
 		params.content = this.imgReplace(params.content, cidAttList, r2domain)
-		return orm(c).insert(email).values({ ...params }).returning().get();
+		const inserted = await orm(c).insert(email).values({ ...params })
+			.onConflictDoNothing()
+			.returning()
+			.get();
+		if (inserted) return inserted;
+		if (params.sourceKey) {
+			const existing = await orm(c).select().from(email)
+				.where(eq(email.sourceKey, params.sourceKey)).get();
+			if (existing) return { ...existing, duplicate: true };
+		}
+		throw new Error('Email insert was ignored without a matching source key');
 	},
 
 	//邮件发送
@@ -775,13 +785,19 @@ const emailService = {
 	async completeReceive(c, status, emailId) {
 		return await orm(c).update(email).set({
 			isDel: isDel.NORMAL,
-			status: status
-		}).where(eq(email.emailId, emailId)).returning().get();
+			status: status,
+			ingestState: 'COMPLETE',
+		}).where(and(
+			eq(email.emailId, emailId),
+			isNotNull(email.rawKey),
+			isNotNull(email.sourceKey),
+			eq(email.ingestState, 'RAW_STORED'),
+		)).returning().get();
 	},
 
 	async completeReceiveAll(c) {
-		await c.env.db.prepare(`UPDATE email as e SET status = ${emailConst.status.RECEIVE} WHERE status = ${emailConst.status.SAVING} AND EXISTS (SELECT 1 FROM account WHERE account_id = e.account_id)`).run();
-		await c.env.db.prepare(`UPDATE email as e SET status = ${emailConst.status.NOONE} WHERE status = ${emailConst.status.SAVING} AND NOT EXISTS (SELECT 1 FROM account WHERE account_id = e.account_id)`).run();
+		await c.env.db.prepare(`UPDATE email as e SET status = ${emailConst.status.RECEIVE} WHERE status = ${emailConst.status.SAVING} AND ingest_state = 'COMPLETE' AND raw_key IS NOT NULL AND source_key IS NOT NULL AND EXISTS (SELECT 1 FROM account WHERE account_id = e.account_id)`).run();
+		await c.env.db.prepare(`UPDATE email as e SET status = ${emailConst.status.NOONE} WHERE status = ${emailConst.status.SAVING} AND ingest_state = 'COMPLETE' AND raw_key IS NOT NULL AND source_key IS NOT NULL AND NOT EXISTS (SELECT 1 FROM account WHERE account_id = e.account_id)`).run();
 	},
 
 	async batchDelete(c, params) {

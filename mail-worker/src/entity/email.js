@@ -24,6 +24,11 @@ export const email = sqliteTable('email', {
 	unread: integer('unread').default(0).notNull(),
 	createTime: text('create_time').default(sql`CURRENT_TIMESTAMP`).notNull(),
 	aiMetadata: text('ai_metadata').default('').notNull(),
+	rawKey: text('raw_key'),
+	sourceKey: text('source_key'),
+	stalwartSyncStatus: text('stalwart_sync_status').default('NOT_QUEUED').notNull(),
+	stalwartSyncError: text('stalwart_sync_error').default('').notNull(),
+	ingestState: text('ingest_state').default('LEGACY').notNull(),
 	isDel: integer('is_del').default(0).notNull()
 });
 export default email

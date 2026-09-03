@@ -31,7 +31,7 @@ const attService = {
 
 		}
 
-		await orm(c).insert(att).values(attachments).run();
+		await orm(c).insert(att).values(attachments).onConflictDoNothing().run();
 	},
 
 	list(c, params, userId) {

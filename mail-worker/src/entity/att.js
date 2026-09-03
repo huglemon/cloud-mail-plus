@@ -15,7 +15,7 @@ export const  att = sqliteTable('attachments', {
 	disposition: text('disposition'),
 	related: text('related'),
 	contentId: text('content_id'),
+	mimePartIndex: integer('mime_part_index'),
 	encoding: text('encoding'),
 	createTime: text('create_time').default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
-
