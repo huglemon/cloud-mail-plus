@@ -45,3 +45,66 @@ export function createTestDb() {
 	const db = drizzle(sqlite);
 	return { sqlite, db };
 }
+
+/**
+ * 为 provisioning 迁移和状态机测试提供最小 account 基线。
+ * 这里刻意不预建 Stalwart 表，确保测试验证的是生产迁移本身。
+ */
+export function createProvisioningTestDb() {
+	const sqlite = new Database(':memory:');
+	sqlite.exec(`
+		CREATE TABLE account (
+			account_id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+			user_id INTEGER NOT NULL,
+			email TEXT NOT NULL COLLATE NOCASE,
+			is_del INTEGER NOT NULL DEFAULT 0,
+			create_time TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+		);
+		CREATE UNIQUE INDEX account_email_unique ON account(email);
+	`);
+
+	return {
+		sqlite,
+		db: drizzle(sqlite),
+		d1: createD1Adapter(sqlite),
+	};
+}
+
+/**
+ * 将 better-sqlite3 包装成迁移代码所需的最小 D1 接口。
+ * 仅用于本地测试，不模拟网络、复制延迟或 D1 的完整行为。
+ */
+export function createD1Adapter(sqlite) {
+	const wrap = (sql) => {
+		let values = [];
+		return {
+			bind(...nextValues) {
+				values = nextValues;
+				return this;
+			},
+			run() {
+				return sqlite.prepare(sql).run(...values);
+			},
+			first() {
+				return sqlite.prepare(sql).get(...values) ?? null;
+			},
+			all() {
+				return { results: sqlite.prepare(sql).all(...values) };
+			},
+		};
+	};
+
+	return {
+		prepare: wrap,
+		async exec(sql) {
+			sqlite.exec(sql);
+			return { count: 0, duration: 0 };
+		},
+		async batch(statements) {
+			const execute = sqlite.transaction(() =>
+				statements.map((statement) => statement.run())
+			);
+			return execute();
+		},
+	};
+}

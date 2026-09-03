@@ -1,6 +1,7 @@
 import settingService from '../service/setting-service';
 import emailUtils from '../utils/email-utils';
 import {emailConst} from "../const/entity-const";
+import { migrateStalwartProvisioning } from './stalwart-provisioning-schema';
 
 const dbInit = {
 	async init(c) {
@@ -31,8 +32,13 @@ const dbInit = {
 		await this.v3DB(c);
 		await this.v3_1DB(c);
 		await this.v3_2DB(c);
+		await this.v3_4DB(c);
 		await settingService.refresh(c);
 		return c.text('success');
+	},
+
+	async v3_4DB(c) {
+		await migrateStalwartProvisioning(c.env.db);
 	},
 
 	async v3_2DB(c) {
@@ -705,4 +711,4 @@ const dbInit = {
 		]);
 	}
 };
-export { dbInit };
+export { dbInit, migrateStalwartProvisioning };
