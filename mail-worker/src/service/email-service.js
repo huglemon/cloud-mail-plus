@@ -795,6 +795,36 @@ const emailService = {
 		)).returning().get();
 	},
 
+	async claimPostReceive(c, emailId) {
+		return await c.env.db.prepare(`
+			UPDATE email
+			SET post_receive_state = 'PROCESSING', post_receive_updated_at = CURRENT_TIMESTAMP
+			WHERE email_id = ?
+			  AND (
+				post_receive_state = 'PENDING'
+				OR (post_receive_state = 'PROCESSING'
+					AND post_receive_updated_at <= datetime('now', '-15 minutes'))
+			  )
+			RETURNING *
+		`).bind(emailId).first();
+	},
+
+	async completePostReceive(c, emailId) {
+		await c.env.db.prepare(`
+			UPDATE email
+			SET post_receive_state = 'COMPLETE', post_receive_updated_at = CURRENT_TIMESTAMP
+			WHERE email_id = ? AND post_receive_state = 'PROCESSING'
+		`).bind(emailId).run();
+	},
+
+	async releasePostReceive(c, emailId) {
+		await c.env.db.prepare(`
+			UPDATE email
+			SET post_receive_state = 'PENDING', post_receive_updated_at = CURRENT_TIMESTAMP
+			WHERE email_id = ? AND post_receive_state = 'PROCESSING'
+		`).bind(emailId).run();
+	},
+
 	async completeReceiveAll(c) {
 		await c.env.db.prepare(`UPDATE email as e SET status = ${emailConst.status.RECEIVE} WHERE status = ${emailConst.status.SAVING} AND ingest_state = 'COMPLETE' AND raw_key IS NOT NULL AND source_key IS NOT NULL AND EXISTS (SELECT 1 FROM account WHERE account_id = e.account_id)`).run();
 		await c.env.db.prepare(`UPDATE email as e SET status = ${emailConst.status.NOONE} WHERE status = ${emailConst.status.SAVING} AND ingest_state = 'COMPLETE' AND raw_key IS NOT NULL AND source_key IS NOT NULL AND NOT EXISTS (SELECT 1 FROM account WHERE account_id = e.account_id)`).run();

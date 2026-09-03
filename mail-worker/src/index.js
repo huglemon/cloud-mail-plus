@@ -6,7 +6,14 @@ import emailService from './service/email-service';
 import r2Service from './service/r2-service';
 import oauthService from "./service/oauth-service";
 import emailEventService from './service/email-event-service';
+import {
+	consumeInboundBatch,
+	recoverInboundSync,
+} from './service/inbound-sync-service';
+import { dispatchQueue } from './service/queue-dispatcher';
 export { EmailAgent } from './agent/email-agent';
+export { dispatchQueue } from './service/queue-dispatcher';
+
 export default {
 	 async fetch(req, env, ctx) {
 
@@ -28,9 +35,17 @@ export default {
 	// Cloudflare Email Service delivery events (bounced/complained/...) arrive
 	// here via the `email.sending` event subscription bound in wrangler.toml.
 	async queue(batch, env, ctx) {
-		await emailEventService.consumeBatch(batch, env);
+		await dispatchQueue(batch, env, {
+			consumeInbound: consumeInboundBatch,
+			consumeEmailEvents: (nextBatch, nextEnv) => emailEventService.consumeBatch(nextBatch, nextEnv),
+		});
 	},
 	async scheduled(c, env, ctx) {
+		if (c.cron === '*/5 * * * *') {
+			const result = await recoverInboundSync(env);
+			if (result.failed > 0) console.error(`[inbound-sync] recovery failures=${result.failed}`);
+			return;
+		}
 		await verifyRecordService.clearRecord({ env })
 		await userService.resetDaySendCount({ env })
 		await emailService.completeReceiveAll({ env })

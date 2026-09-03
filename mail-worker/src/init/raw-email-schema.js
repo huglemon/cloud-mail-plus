@@ -1,9 +1,14 @@
 const RAW_EMAIL_COLUMNS = Object.freeze({
 	raw_key: 'TEXT',
 	source_key: 'TEXT',
+	envelope_from: "TEXT NOT NULL DEFAULT ''",
 	stalwart_sync_status: "TEXT NOT NULL DEFAULT 'NOT_QUEUED'",
 	stalwart_sync_error: "TEXT NOT NULL DEFAULT ''",
+	// SQLite/D1 不允许 ALTER TABLE 增加带 CURRENT_TIMESTAMP 的非常量默认值。
+	stalwart_sync_updated_at: "TEXT NOT NULL DEFAULT '1970-01-01 00:00:00'",
 	ingest_state: "TEXT NOT NULL DEFAULT 'LEGACY'",
+	post_receive_state: "TEXT NOT NULL DEFAULT 'LEGACY'",
+	post_receive_updated_at: "TEXT NOT NULL DEFAULT '1970-01-01 00:00:00'",
 });
 
 async function existingColumns(db, table) {
@@ -30,8 +35,9 @@ export async function migrateRawEmailSchema(db) {
 			WHERE mime_part_index IS NOT NULL`),
 		db.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS idx_email_source_key
 			ON email(source_key) WHERE source_key IS NOT NULL`),
+		db.prepare('DROP INDEX IF EXISTS idx_email_stalwart_sync'),
 		db.prepare(`CREATE INDEX IF NOT EXISTS idx_email_stalwart_sync
-			ON email(stalwart_sync_status, email_id)`),
+			ON email(stalwart_sync_status, stalwart_sync_updated_at, email_id)`),
 	);
 	await db.batch(statements);
 }

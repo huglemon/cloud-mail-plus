@@ -17,6 +17,7 @@ export const email = sqliteTable('email', {
 	inReplyTo: text('in_reply_to').default(''),
 	relation: text('relation').default(''),
 	messageId: text('message_id').default(''),
+	envelopeFrom: text('envelope_from').default('').notNull(),
 	type: integer('type').default(0).notNull(),
 	status: integer('status').default(0).notNull(),
 	resendEmailId: text('resend_email_id'),
@@ -28,7 +29,10 @@ export const email = sqliteTable('email', {
 	sourceKey: text('source_key'),
 	stalwartSyncStatus: text('stalwart_sync_status').default('NOT_QUEUED').notNull(),
 	stalwartSyncError: text('stalwart_sync_error').default('').notNull(),
+	stalwartSyncUpdatedAt: text('stalwart_sync_updated_at').default('1970-01-01 00:00:00').notNull(),
 	ingestState: text('ingest_state').default('LEGACY').notNull(),
+	postReceiveState: text('post_receive_state').default('LEGACY').notNull(),
+	postReceiveUpdatedAt: text('post_receive_updated_at').default('1970-01-01 00:00:00').notNull(),
 	isDel: integer('is_del').default(0).notNull()
 });
 export default email

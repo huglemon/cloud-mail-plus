@@ -11,8 +11,11 @@ import roleService from '../service/role-service';
 import userService from '../service/user-service';
 import telegramService from '../service/telegram-service';
 import { readRawMimeBytes, storeRawEmail } from '../service/raw-email-service';
+import { enqueueInboundSync } from '../service/inbound-sync-service';
 
 export async function email(message, env, ctx) {
+	let postReceiveClaimed = false;
+	let postReceiveEmailId = null;
 
 	try {
 
@@ -109,13 +112,15 @@ export async function email(message, env, ctx) {
 			inReplyTo: email.inReplyTo,
 			relation: email.references,
 			messageId: email.messageId,
+			envelopeFrom: message.from || '',
 			userId: account ? account.userId : 0,
 			accountId: account ? account.accountId : 0,
 			rawKey: rawStored.rawKey,
 			sourceKey: rawStored.sourceKey,
 			stalwartSyncStatus: account ? 'PENDING' : 'SKIPPED',
-			stalwartSyncError: '',
+			stalwartSyncError: account ? '' : 'ACCOUNT_NOT_FOUND',
 			ingestState: 'RAW_STORED',
+			postReceiveState: 'PENDING',
 			isDel: isDel.DELETE,
 			status: emailConst.status.SAVING
 		};
@@ -135,20 +140,31 @@ export async function email(message, env, ctx) {
 		}
 
 		let emailRow = await emailService.receive({ env }, params, cidAttachments, r2Domain);
-		if (emailRow.duplicate && emailRow.status !== emailConst.status.SAVING) return;
+		const completedDuplicate = emailRow.duplicate && emailRow.status !== emailConst.status.SAVING;
+		if (completedDuplicate) {
+			await enqueueInboundSync(env, emailRow);
+			if (emailRow.postReceiveState === 'COMPLETE') return;
+		} else {
+			attachments.forEach(attachment => {
+				attachment.emailId = emailRow.emailId;
+				attachment.userId = emailRow.userId;
+				attachment.accountId = emailRow.accountId;
+			});
 
-		attachments.forEach(attachment => {
-			attachment.emailId = emailRow.emailId;
-			attachment.userId = emailRow.userId;
-			attachment.accountId = emailRow.accountId;
-		});
+			if (attachments.length > 0) {
+				await attService.addAtt({ env }, attachments);
+			}
 
-		if (attachments.length > 0) {
-			await attService.addAtt({ env }, attachments);
+			emailRow = await emailService.completeReceive({ env }, account ? emailConst.status.RECEIVE : emailConst.status.NOONE, emailRow.emailId);
+			if (!emailRow) throw new Error('Email cannot be completed before raw MIME is stored');
+			await enqueueInboundSync(env, emailRow);
 		}
 
-		emailRow = await emailService.completeReceive({ env }, account ? emailConst.status.RECEIVE : emailConst.status.NOONE, emailRow.emailId);
-		if (!emailRow) throw new Error('Email cannot be completed before raw MIME is stored');
+		const postReceiveRow = await emailService.claimPostReceive({ env }, emailRow.emailId);
+		if (!postReceiveRow) throw new Error('POST_RECEIVE_BUSY');
+		emailRow = { ...emailRow, ...postReceiveRow };
+		postReceiveClaimed = true;
+		postReceiveEmailId = emailRow.emailId;
 
 		// AI auto-draft hook (no-op if user has agent.autoDraft disabled or bindings missing)
 		try {
@@ -161,6 +177,7 @@ export async function email(message, env, ctx) {
 			const emails = ruleEmail.split(',');
 
 			if (!emails.includes(message.to)) {
+				await emailService.completePostReceive({ env }, emailRow.emailId);
 				return;
 			}
 
@@ -188,7 +205,17 @@ export async function email(message, env, ctx) {
 
 		}
 
+		await emailService.completePostReceive({ env }, emailRow.emailId);
+		postReceiveClaimed = false;
+
 	} catch (e) {
+		if (postReceiveClaimed && postReceiveEmailId) {
+			try {
+				await emailService.releasePostReceive({ env }, postReceiveEmailId);
+			} catch {
+				console.error(`[post-receive] failed to release emailId=${postReceiveEmailId}`);
+			}
+		}
 		console.error('邮件接收异常: ', e);
 		throw e
 	}

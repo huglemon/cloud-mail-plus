@@ -26,8 +26,30 @@ describe('raw email schema migration', () => {
 		await expect(migrateRawEmailSchema(testDb.d1)).resolves.toBeUndefined();
 		const columns = testDb.sqlite.prepare('PRAGMA table_info(email)').all().map(({ name }) => name);
 		expect(columns).toEqual(expect.arrayContaining([
-			'raw_key', 'source_key', 'stalwart_sync_status', 'stalwart_sync_error', 'ingest_state',
+			'raw_key', 'source_key', 'envelope_from', 'stalwart_sync_status', 'stalwart_sync_error',
+			'stalwart_sync_updated_at', 'ingest_state', 'post_receive_state', 'post_receive_updated_at',
 		]));
+	});
+
+	it('preserves existing email rows and applies migration-safe defaults', async () => {
+		testDb.sqlite.prepare('INSERT INTO email (email_id, account_id, status) VALUES (7, 1, 0)').run();
+
+		await migrateRawEmailSchema(testDb.d1);
+
+		expect(testDb.sqlite.prepare(`
+			SELECT email_id, envelope_from, stalwart_sync_updated_at,
+				ingest_state, post_receive_state, post_receive_updated_at
+			FROM email WHERE email_id = 7
+		`).get()).toEqual({
+			email_id: 7,
+			envelope_from: '',
+			stalwart_sync_updated_at: '1970-01-01 00:00:00',
+			ingest_state: 'LEGACY',
+			post_receive_state: 'LEGACY',
+			post_receive_updated_at: '1970-01-01 00:00:00',
+		});
+		expect(testDb.sqlite.prepare('PRAGMA index_info(idx_email_stalwart_sync)').all().map(({ name }) => name))
+			.toEqual(['stalwart_sync_status', 'stalwart_sync_updated_at', 'email_id']);
 	});
 
 	it('preserves legitimate duplicate attachments and deduplicates only the same MIME part', async () => {

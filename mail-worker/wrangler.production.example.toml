@@ -55,14 +55,14 @@ not_found_handling = "single-page-application"
 run_worker_first = true
 
 [triggers]
-crons = ["0 16 * * *"]
+crons = ["0 16 * * *", "*/5 * * * *"]
 
 # Producer bindings used by the planned Stalwart integration.
 # Keep the binding names stable in application code; replace queue names only
 # in the private generated production config.
 [[queues.producers]]
 binding = "INBOUND_SYNC_QUEUE"
-queue = "<INBOUND_STALWART_SYNC_QUEUE_NAME>"
+queue = "cloud-mail-stalwart-inbound"
 
 [[queues.producers]]
 binding = "PROVISIONING_QUEUE"
@@ -78,11 +78,11 @@ max_retries = 3
 dead_letter_queue = "<EMAIL_EVENTS_DLQ_NAME>"
 
 [[queues.consumers]]
-queue = "<INBOUND_STALWART_SYNC_QUEUE_NAME>"
+queue = "cloud-mail-stalwart-inbound"
 max_batch_size = 10
 max_batch_timeout = 5
 max_retries = 5
-dead_letter_queue = "<INBOUND_STALWART_SYNC_DLQ_NAME>"
+dead_letter_queue = "cloud-mail-stalwart-inbound-dlq"
 
 [[queues.consumers]]
 queue = "<STALWART_PROVISIONING_QUEUE_NAME>"
@@ -101,6 +101,8 @@ MAIL_BRIDGE_URL = "https://<BRIDGE_TUNNEL_HOSTNAME>"
 MAIL_PROTOCOL_HOST = "<IMAP_SMTP_HOSTNAME>"
 MAIL_PROTOCOL_IMAPS_PORT = "993"
 MAIL_PROTOCOL_SMTPS_PORT = "465"
+INBOUND_SYNC_QUEUE_NAME = "cloud-mail-stalwart-inbound"
+EMAIL_EVENTS_QUEUE_NAME = "<EMAIL_EVENTS_QUEUE_NAME>"
 
 # Required Worker secrets. Set values outside this file, for example with
 # `wrangler secret put <NAME> --config <PRIVATE_PRODUCTION_CONFIG>`.

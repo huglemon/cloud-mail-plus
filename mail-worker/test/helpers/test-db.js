@@ -21,6 +21,7 @@ export function createTestDb() {
 			in_reply_to TEXT DEFAULT '',
 			relation TEXT DEFAULT '',
 			message_id TEXT DEFAULT '',
+			envelope_from TEXT NOT NULL DEFAULT '',
 			type INTEGER NOT NULL DEFAULT 0,
 			status INTEGER NOT NULL DEFAULT 0,
 			resend_email_id TEXT,
@@ -32,7 +33,10 @@ export function createTestDb() {
 			source_key TEXT,
 			stalwart_sync_status TEXT NOT NULL DEFAULT 'NOT_QUEUED',
 			stalwart_sync_error TEXT NOT NULL DEFAULT '',
+			stalwart_sync_updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			ingest_state TEXT NOT NULL DEFAULT 'LEGACY',
+			post_receive_state TEXT NOT NULL DEFAULT 'LEGACY',
+			post_receive_updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			is_del INTEGER NOT NULL DEFAULT 0
 		);
 		CREATE TABLE email_translation (

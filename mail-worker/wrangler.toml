@@ -42,7 +42,7 @@ not_found_handling = "single-page-application"
 run_worker_first = true
 
 [triggers]
-crons = ["0 16 * * *"]	# Daily housekeeping at 16:00 UTC
+crons = ["0 16 * * *", "*/5 * * * *"]	# Daily housekeeping + inbound recovery
 
 # Uncomment to enable Cloudflare Email Service for outbound sending
 #[[send_email]]
@@ -67,6 +67,8 @@ crons = ["0 16 * * *"]	# Daily housekeeping at 16:00 UTC
 #domain = '["example.com"]'	# Your email domains (array)
 #admin = "admin@example.com"	# Admin email address
 #jwt_secret = ""				# Random string for JWT signing
+#INBOUND_SYNC_QUEUE_NAME = "cloud-mail-stalwart-inbound"
+#EMAIL_EVENTS_QUEUE_NAME = "email-events"
 
 [build]
 command = "pnpm --prefix ../mail-vue install && pnpm --prefix ../mail-vue run build"
@@ -102,3 +104,16 @@ command = "pnpm --prefix ../mail-vue install && pnpm --prefix ../mail-vue run bu
 #max_retries = 3
 #dead_letter_queue = "email-events-dlq"
 
+# --- Stalwart inbound synchronization queue ---
+# This queue carries metadata only; raw MIME stays in R2 and is loaded by the
+# consumer immediately before the authenticated Bridge request.
+#[[queues.producers]]
+#binding = "INBOUND_SYNC_QUEUE"
+#queue = "cloud-mail-stalwart-inbound"
+
+#[[queues.consumers]]
+#queue = "cloud-mail-stalwart-inbound"
+#max_batch_size = 10
+#max_batch_timeout = 5
+#max_retries = 5
+#dead_letter_queue = "cloud-mail-stalwart-inbound-dlq"
