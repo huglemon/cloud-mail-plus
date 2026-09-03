@@ -20,6 +20,7 @@ import {
 	recoverSentSync,
 } from './service/sent-sync-outbox-service';
 import { syncToStalwartSent } from './service/cf-email-service';
+import { alertDlqBatch, monitorInboundSync, notify } from './service/alert-service';
 export { EmailAgent } from './agent/email-agent';
 export { dispatchQueue } from './service/queue-dispatcher';
 
@@ -51,10 +52,24 @@ export default {
 				deliver: syncToStalwartSent,
 			}),
 			consumeEmailEvents: (nextBatch, nextEnv) => emailEventService.consumeBatch(nextBatch, nextEnv),
+			consumeAlerts: alertDlqBatch,
 		});
 	},
 	async scheduled(c, env, ctx) {
 		if (c.cron === '*/5 * * * *') {
+			try {
+				await monitorInboundSync(env);
+			} catch (error) {
+				console.error(`[alerts] inbound monitor failed code=${error?.message || 'UNKNOWN'}`);
+				try {
+					await notify(env, 'monitor-failure', '邮件监控自身异常报警', [
+						`监控查询失败：${error?.message || 'UNKNOWN'}`,
+						'请检查 Worker、D1 和 KV 状态。',
+					]);
+				} catch (alertError) {
+					console.error(`[alerts] monitor failure notification failed code=${alertError?.message || 'UNKNOWN'}`);
+				}
+			}
 			const [inbound, provisioning, sentSync] = await Promise.all([
 				recoverInboundSync(env),
 				env.PROVISIONING_QUEUE
@@ -69,6 +84,7 @@ export default {
 		}
 		await verifyRecordService.clearRecord({ env })
 		await userService.resetDaySendCount({ env })
+		await userService.resetDayForwardCount({ env })
 		await emailService.completeReceiveAll({ env })
 		await oauthService.clearNoBindOathUser({ env })
 	},
