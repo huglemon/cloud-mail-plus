@@ -3,8 +3,11 @@ import result from '../model/result';
 import BizError from '../error/biz-error';
 import settingService from '../service/setting-service';
 import cfEmailService from '../service/cf-email-service';
+import { buildRawMime, syncToStalwartSent } from '../service/cf-email-service';
+import { enqueueSentSync } from '../service/sent-sync-outbox-service';
 import emailService from '../service/email-service';
 import { normalizeMessageId } from '../service/email-event-service';
+import { saveOutboundMessageIds } from '../service/outbound-message-id-service';
 import attService from '../service/att-service';
 import starService from '../service/star-service';
 import emlService from '../service/eml-service';
@@ -22,7 +25,8 @@ import { eq, inArray, and, gte } from 'drizzle-orm';
  * Auth: X-API-Key header (configured in Cloud-Mail admin settings).
  *
  * Endpoints:
- *   POST /external/send    — send an email from any configured domain
+ *   POST /external/send    — structured send authenticated with the general API key
+ *   POST /external/send-raw — registered separately; Bridge HMAC only
  *   GET  /external/status/:emailId — query email delivery status
  *   GET  /external/health  — health check (no auth required)
  */
@@ -37,6 +41,16 @@ async function verifyApiKey(c) {
 	if (!externalApiKey || apiKey !== externalApiKey) {
 		throw new BizError('Invalid API key', 401);
 	}
+}
+
+export async function syncResendSentCopy(env, fromEmail, sendForm, {
+	enqueue = enqueueSentSync,
+	deliver = syncToStalwartSent,
+} = {}) {
+	return await enqueue(env, {
+		account: fromEmail,
+		rawMime: buildRawMime(sendForm, fromEmail),
+	}, { deliver });
 }
 
 // --- Health check (no auth) ---
@@ -98,6 +112,7 @@ app.post('/external/send', async (c) => {
 
 	let cfSent = false;
 	let cfMessageId = '';
+	let cfDeliveries = [];
 	let resendResult = {};
 	let sendError = null;
 
@@ -110,13 +125,8 @@ app.post('/external/send', async (c) => {
 			// one we built into the raw MIME — is what the recipient sees and what
 			// the delivery events reference. It is the only join key we get.
 			const delivered = (cfResult?.results || []).filter(r => r.ok && r.messageId);
+			cfDeliveries = delivered;
 			cfMessageId = normalizeMessageId(delivered[0]?.messageId);
-			if (delivered.length > 1) {
-				console.warn(
-					`[External API] ${delivered.length} recipients: only the first Message-ID ` +
-					`(${cfMessageId}) is persisted, so events for recipients 2..N will log as unmatched`
-				);
-			}
 		} catch (e) {
 			console.error(`[External API] CF Email failed: ${e.message}`);
 			sendError = e.message;
@@ -138,6 +148,13 @@ app.post('/external/send', async (c) => {
 		resendResult = await resend.emails.send(sendForm);
 		if (resendResult.error) {
 			throw new BizError(resendResult.error.message);
+		}
+		if (c.env.MAIL_BRIDGE_URL && c.env.MAIL_BRIDGE_HMAC_KEY && !sendForm.skipSentSync) {
+			try {
+				await syncResendSentCopy(c.env, fromEmail, sendForm);
+			} catch (error) {
+				console.warn('[External API] Resend Sent sync failed', { code: error?.code || 'UNKNOWN' });
+			}
 		}
 	}
 
@@ -161,6 +178,16 @@ app.post('/external/send', async (c) => {
 	};
 
 	const emailRow = await orm(c).insert(email).values(emailData).returning().get();
+	if (cfDeliveries.length > 0) {
+		try {
+			await saveOutboundMessageIds(c.env, emailRow.emailId, cfDeliveries);
+		} catch (error) {
+			// Cloudflare 已接受邮件，映射失败不得让调用方自动重发。
+			console.warn('[External API] provider Message-ID mapping failed', {
+				code: error?.code || 'D1_MAPPING_ERROR',
+			});
+		}
+	}
 
 	return c.json(result.ok({
 		emailId: emailRow.emailId,

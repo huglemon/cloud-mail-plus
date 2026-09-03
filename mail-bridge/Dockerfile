@@ -28,6 +28,6 @@ COPY --chown=bridge:bridge src ./src
 
 USER bridge
 
-EXPOSE 8080
+EXPOSE 8080 2525
 
 CMD ["node", "src/server.js"]

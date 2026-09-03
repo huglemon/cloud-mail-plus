@@ -9,7 +9,8 @@ import accountService from './account-service';
 import BizError from '../error/biz-error';
 import emailUtils from '../utils/email-utils';
 import { Resend } from 'resend';
-import cfEmailService from './cf-email-service';
+import cfEmailService, { buildRawMime, syncToStalwartSent } from './cf-email-service';
+import { enqueueSentSync } from './sent-sync-outbox-service';
 import attService from './att-service';
 import { parseHTML } from 'linkedom';
 import userService from './user-service';
@@ -23,6 +24,11 @@ import domainUtils from '../utils/domain-uitls';
 import account from "../entity/account";
 import { att } from '../entity/att';
 import telegramService from './telegram-service';
+import { saveOutboundMessageIds } from './outbound-message-id-service';
+
+function normalizeProviderMessageId(value) {
+	return String(value || '').trim().replace(/^<|>$/g, '');
+}
 
 const emailService = {
 
@@ -270,6 +276,7 @@ const emailService = {
 
 		let resendResult = {};
 		let cfSent = false;
+		let cfDeliveries = [];
 
 		//存在站外时发送邮件：优先CF Email Service，失败后回退Resend
 		if (!allInternal) {
@@ -296,7 +303,8 @@ const emailService = {
 			//尝试CF Email Service发送
 			if (useCf && receiveEmail.length <= 50) {
 				try {
-					await cfEmailService.send(c.env, sendForm);
+					const cfResult = await cfEmailService.send(c.env, sendForm);
+					cfDeliveries = cfResult?.results || [];
 					cfSent = true;
 				} catch (cfError) {
 					console.error(`[CF Email] failed: code=${cfError.code || 'none'} msg=${cfError.message}`);
@@ -313,6 +321,16 @@ const emailService = {
 				}
 				const resend = new Resend(resendToken);
 				resendResult = await resend.emails.send(sendForm);
+				if (!resendResult.error && c.env.MAIL_BRIDGE_URL && c.env.MAIL_BRIDGE_HMAC_KEY) {
+					try {
+						await enqueueSentSync(c.env, {
+							account: accountRow.email,
+							rawMime: buildRawMime(sendForm, accountRow.email),
+						}, { deliver: syncToStalwartSent });
+					} catch (error) {
+						console.warn('[Email Service] Resend Sent sync failed', { code: error?.code || 'UNKNOWN' });
+					}
+				}
 			}
 
 		}
@@ -340,6 +358,9 @@ const emailService = {
 		emailData.type = emailConst.type.SEND;
 		emailData.userId = userId;
 		emailData.resendEmailId = data?.id;
+		emailData.messageId = normalizeProviderMessageId(
+			cfDeliveries.find(item => item?.ok && item?.messageId)?.messageId,
+		);
 
 		const recipient = [];
 
@@ -361,6 +382,17 @@ const emailService = {
 
 		//保存到数据库并返回结果
 		const emailResult = await orm(c).insert(email).values(emailData).returning().get();
+
+		if (cfDeliveries.length > 0) {
+			try {
+				await saveOutboundMessageIds(c.env, emailResult.emailId, cfDeliveries);
+			} catch (error) {
+				// Cloudflare 已接受邮件，映射失败不得让调用方自动重发。
+				console.warn('[Email Service] provider Message-ID mapping failed', {
+					code: error?.code || 'D1_MAPPING_ERROR',
+				});
+			}
+		}
 
 		//保存内嵌附件
 		if (imageDataList.length > 0) {

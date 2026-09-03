@@ -7,6 +7,10 @@ const VALID_ENV = {
 	STALWART_API_TOKEN: 'test-token',
 	STALWART_IMAP_USER: 'bridge@aigenerateall.com',
 	STALWART_IMAP_PASSWORD: 'test-password',
+	CLOUD_MAIL_RAW_SEND_URL: 'https://mail.example.com/api/external/send-raw',
+	OUTBOUND_SMTP_USERNAME: 'stalwart-outbound',
+	OUTBOUND_SMTP_PASSWORD: 'relay-password',
+	OUTBOUND_ALLOWED_SENDER_DOMAINS: 'charcoalgo.com',
 };
 
 describe('bridge config', () => {
@@ -18,6 +22,9 @@ describe('bridge config', () => {
 			stalwartBaseUrl: 'http://stalwart:8080',
 			stalwartSmtpHost: 'stalwart',
 			stalwartSmtpPort: 25,
+			outboundSmtpHost: '0.0.0.0',
+			outboundSmtpPort: 2525,
+			outboundAllowedSenderDomains: ['charcoalgo.com'],
 		});
 	});
 
@@ -28,6 +35,8 @@ describe('bridge config', () => {
 			.toThrow('at least 32 bytes');
 		expect(() => loadConfig({ ...VALID_ENV, STALWART_API_TOKEN: '' }))
 			.toThrow('STALWART_API_TOKEN');
+		expect(() => loadConfig({ ...VALID_ENV, CLOUD_MAIL_RAW_SEND_URL: 'https://mail.example.com/external/send-raw' }))
+			.toThrow('/api/external/send-raw');
 	});
 
 	it('loads secrets from Docker secret file variables', () => {
@@ -41,6 +50,10 @@ describe('bridge config', () => {
 			STALWART_BASE_URL: 'http://stalwart:8080',
 			STALWART_IMAP_USER: 'bridge@aigenerateall.com',
 			STALWART_IMAP_PASSWORD: 'test-password',
+			CLOUD_MAIL_RAW_SEND_URL: 'https://mail.example.com/api/external/send-raw',
+			OUTBOUND_SMTP_USERNAME: 'stalwart-outbound',
+			OUTBOUND_SMTP_PASSWORD: 'relay-password',
+			OUTBOUND_ALLOWED_SENDER_DOMAINS: 'charcoalgo.com',
 			HOST: '0.0.0.0',
 			PORT: '8080',
 		}, {

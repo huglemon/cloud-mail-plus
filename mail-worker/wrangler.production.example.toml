@@ -68,6 +68,10 @@ queue = "cloud-mail-stalwart-inbound"
 binding = "PROVISIONING_QUEUE"
 queue = "<STALWART_PROVISIONING_QUEUE_NAME>"
 
+[[queues.producers]]
+binding = "SENT_SYNC_QUEUE"
+queue = "<STALWART_SENT_SYNC_QUEUE_NAME>"
+
 # Delivery-event queue populated by Cloudflare Email Sending subscriptions.
 # It has no producer binding because Cloudflare is the producer.
 [[queues.consumers]]
@@ -91,6 +95,13 @@ max_batch_timeout = 5
 max_retries = 5
 dead_letter_queue = "<STALWART_PROVISIONING_DLQ_NAME>"
 
+[[queues.consumers]]
+queue = "<STALWART_SENT_SYNC_QUEUE_NAME>"
+max_batch_size = 10
+max_batch_timeout = 5
+max_retries = 5
+dead_letter_queue = "<STALWART_SENT_SYNC_DLQ_NAME>"
+
 # Non-secret runtime values. Keep secret material out of [vars].
 [vars]
 domain = '["<MAIL_DOMAIN>"]'
@@ -103,6 +114,7 @@ MAIL_PROTOCOL_IMAPS_PORT = "993"
 MAIL_PROTOCOL_SMTPS_PORT = "465"
 INBOUND_SYNC_QUEUE_NAME = "cloud-mail-stalwart-inbound"
 PROVISIONING_QUEUE_NAME = "<STALWART_PROVISIONING_QUEUE_NAME>"
+SENT_SYNC_QUEUE_NAME = "<STALWART_SENT_SYNC_QUEUE_NAME>"
 EMAIL_EVENTS_QUEUE_NAME = "<EMAIL_EVENTS_QUEUE_NAME>"
 
 # Required Worker secrets. Set values outside this file, for example with

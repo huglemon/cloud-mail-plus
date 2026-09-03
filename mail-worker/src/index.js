@@ -15,6 +15,11 @@ import {
 	consumeProvisioningBatch,
 	dispatchDueProvisioningJobs,
 } from './service/provisioning-queue-service';
+import {
+	consumeSentSyncBatch,
+	recoverSentSync,
+} from './service/sent-sync-outbox-service';
+import { syncToStalwartSent } from './service/cf-email-service';
 export { EmailAgent } from './agent/email-agent';
 export { dispatchQueue } from './service/queue-dispatcher';
 
@@ -42,19 +47,24 @@ export default {
 		await dispatchQueue(batch, env, {
 			consumeInbound: consumeInboundBatch,
 			consumeProvisioning: consumeProvisioningBatch,
+			consumeSentSync: (nextBatch, nextEnv) => consumeSentSyncBatch(nextBatch, nextEnv, {
+				deliver: syncToStalwartSent,
+			}),
 			consumeEmailEvents: (nextBatch, nextEnv) => emailEventService.consumeBatch(nextBatch, nextEnv),
 		});
 	},
 	async scheduled(c, env, ctx) {
 		if (c.cron === '*/5 * * * *') {
-			const [inbound, provisioning] = await Promise.all([
+			const [inbound, provisioning, sentSync] = await Promise.all([
 				recoverInboundSync(env),
 				env.PROVISIONING_QUEUE
 					? dispatchDueProvisioningJobs(env)
 					: Promise.resolve({ dispatched: 0, failed: 0 }),
+				recoverSentSync(env),
 			]);
 			if (inbound.failed > 0) console.error(`[inbound-sync] recovery failures=${inbound.failed}`);
 			if (provisioning.failed > 0) console.error(`[provisioning] recovery failures=${provisioning.failed}`);
+			if (sentSync.failed > 0) console.error(`[sent-sync] recovery failures=${sentSync.failed}`);
 			return;
 		}
 		await verifyRecordService.clearRecord({ env })

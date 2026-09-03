@@ -2,6 +2,7 @@ import { emailConst } from '../const/entity-const';
 import email from '../entity/email';
 import orm from '../entity/orm';
 import { and, eq, sql } from 'drizzle-orm';
+import { findEmailIdByProviderMessageId } from './outbound-message-id-service';
 
 /**
  * Cloudflare Email Service — outbound delivery event consumer.
@@ -68,7 +69,7 @@ export function normalizeMessageId(raw) {
  * never be the primary path. A warn on the fallback makes any real casing
  * mismatch from Cloudflare visible rather than silently absorbed.
  */
-async function findSendRow(c, messageId) {
+async function findSendRow(c, messageId, recipient) {
 	const exact = await orm(c).select().from(email).where(and(
 		eq(email.messageId, messageId),
 		eq(email.type, emailConst.type.SEND),
@@ -81,8 +82,15 @@ async function findSendRow(c, messageId) {
 	)).get();
 	if (loose) {
 		console.warn(`[email-event] matched case-insensitively only: ${messageId}`);
+		return loose;
 	}
-	return loose;
+
+	const mappedEmailId = await findEmailIdByProviderMessageId(c.env, messageId, recipient);
+	if (!mappedEmailId) return null;
+	return await orm(c).select().from(email).where(and(
+		eq(email.emailId, mappedEmailId),
+		eq(email.type, emailConst.type.SEND),
+	)).get();
 }
 
 function shortEventName(type) {
@@ -139,12 +147,12 @@ const emailEventService = {
 		// Scope to SEND rows: a round-trip (our domain → our domain) stores the
 		// SAME Message-ID on both the outbound row and the inbound row, and the
 		// inbound row's status must not be touched by a sending event.
-		const row = await findSendRow(c, messageId);
+		const row = await findSendRow(c, messageId, payload.recipient);
 
 		if (!row) {
 			// Expected for: mail sent before messageId persistence shipped, sends
-			// from Outlook via the SMTP relay, and recipients 2..N of a multi-
-			// recipient send. Not an error — but worth seeing in the logs.
+			// from Outlook via the SMTP relay, or legacy sends without a stored
+			// provider mapping. Not an error — but worth seeing in the logs.
 			return `unmatched:${evtName}:${messageId}`;
 		}
 

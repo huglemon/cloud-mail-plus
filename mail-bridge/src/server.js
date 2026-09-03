@@ -10,6 +10,9 @@ import { operationFingerprint, runIdempotentOperation } from './security/idempot
 import { PrincipalClient } from './stalwart/principal-client.js';
 import { InboundClient } from './stalwart/inbound-client.js';
 import { SentClient } from './stalwart/sent-client.js';
+import {
+	OutboundSubmission, RawSendClient, createOutboundServer,
+} from './smtp/outbound-server.js';
 
 const AUTH_HEADERS = Object.freeze({
 	timestamp: 'x-bridge-timestamp',
@@ -238,18 +241,54 @@ export function createDefaultServer(env = process.env) {
 		path: `${config.bridgeStateDir}/principal-ledger.json`,
 	});
 	const nonceStore = new FileNonceStore({ path: `${config.bridgeStateDir}/nonce-store.json` });
+	const outboundServer = createOutboundServer({
+		config,
+		submission: new OutboundSubmission({
+			rawSendClient: new RawSendClient({
+				url: config.cloudMailRawSendUrl,
+				secret: config.hmacSecret,
+				timeoutMs: config.requestTimeoutMs,
+			}),
+			ledger: new FileOperationLedger({ path: `${config.bridgeStateDir}/outbound-ledger.json` }),
+			allowedSenderDomains: config.outboundAllowedSenderDomains,
+		}),
+	});
 	return {
 		app: createServer({
 			config, principalClient, inboundClient, sentClient, principalLedger, nonceStore,
 		}),
 		config,
+		outboundServer,
 	};
 }
 
 export async function startServer(env = process.env) {
-	const { app, config } = createDefaultServer(env);
-	await app.listen({ host: config.host, port: config.port });
+	const { app, config, outboundServer } = createDefaultServer(env);
+	app.addHook('onClose', async () => closeSmtpServer(outboundServer));
+	await listenSmtpServer(outboundServer, config.outboundSmtpPort, config.outboundSmtpHost);
+	try {
+		await app.listen({ host: config.host, port: config.port });
+	} catch (error) {
+		await closeSmtpServer(outboundServer);
+		throw error;
+	}
 	return app;
+}
+
+function listenSmtpServer(server, port, host) {
+	return new Promise((resolve, reject) => {
+		const onError = (error) => reject(error);
+		server.once('error', onError);
+		server.listen(port, host, () => {
+			server.off('error', onError);
+			resolve();
+		});
+	});
+}
+
+function closeSmtpServer(server) {
+	if (!server?.server?.listening) return Promise.resolve();
+	return new Promise((resolve) => server.close(resolve));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

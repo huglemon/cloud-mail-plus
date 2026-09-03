@@ -69,6 +69,7 @@ crons = ["0 16 * * *", "*/5 * * * *"]	# Daily housekeeping + inbound recovery
 #jwt_secret = ""				# Random string for JWT signing
 #INBOUND_SYNC_QUEUE_NAME = "cloud-mail-stalwart-inbound"
 #PROVISIONING_QUEUE_NAME = "cloud-mail-stalwart-provisioning"
+#SENT_SYNC_QUEUE_NAME = "cloud-mail-stalwart-sent"
 #EMAIL_EVENTS_QUEUE_NAME = "email-events"
 
 [build]
@@ -130,3 +131,18 @@ command = "pnpm --prefix ../mail-vue install && pnpm --prefix ../mail-vue run bu
 #max_batch_timeout = 5
 #max_retries = 5
 #dead_letter_queue = "cloud-mail-stalwart-provisioning-dlq"
+
+# --- Stalwart Sent synchronization queue ---
+# Raw MIME stays in R2; queue messages contain only the durable object key and
+# account/idempotency metadata. The consumer uses an atomic D1 lease so
+# duplicate queue deliveries cannot append the same Sent item concurrently.
+#[[queues.producers]]
+#binding = "SENT_SYNC_QUEUE"
+#queue = "cloud-mail-stalwart-sent"
+
+#[[queues.consumers]]
+#queue = "cloud-mail-stalwart-sent"
+#max_batch_size = 10
+#max_batch_timeout = 5
+#max_retries = 5
+#dead_letter_queue = "cloud-mail-stalwart-sent-dlq"

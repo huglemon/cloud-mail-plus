@@ -19,7 +19,7 @@ export function sha256Body(body) {
 	return createHash('sha256').update(toBodyBuffer(body)).digest('hex');
 }
 
-export function buildCanonicalRequest({ method, path, timestamp, nonce, bodyHash }) {
+export function buildCanonicalRequest({ method, path, timestamp, nonce, bodyHash, metadataHash }) {
 	const values = { method, path, timestamp, nonce, bodyHash };
 	for (const [name, value] of Object.entries(values)) {
 		if (typeof value !== 'string' || value.length === 0 || value.includes('\n')) {
@@ -29,14 +29,24 @@ export function buildCanonicalRequest({ method, path, timestamp, nonce, bodyHash
 	if (!/^[a-f0-9]{64}$/i.test(bodyHash)) {
 		throw new TypeError('bodyHash must be a SHA-256 hex digest');
 	}
+	if (metadataHash !== undefined && !/^[a-f0-9]{64}$/i.test(metadataHash)) {
+		throw new TypeError('metadataHash must be a SHA-256 hex digest');
+	}
 
-	return [method.toUpperCase(), path, timestamp, nonce, bodyHash.toLowerCase()].join('\n');
+	return [
+		method.toUpperCase(), path, timestamp, nonce, bodyHash.toLowerCase(),
+		...(metadataHash === undefined ? [] : [metadataHash.toLowerCase()]),
+	].join('\n');
 }
 
-export function createHmacSignature({ secret, method, path, timestamp, nonce, body, bodyHash }) {
+export function createHmacSignature({
+	secret, method, path, timestamp, nonce, body, bodyHash, metadataHash,
+}) {
 	assertSecret(secret);
 	const digest = bodyHash ?? sha256Body(body);
-	const canonicalRequest = buildCanonicalRequest({ method, path, timestamp, nonce, bodyHash: digest });
+	const canonicalRequest = buildCanonicalRequest({
+		method, path, timestamp, nonce, bodyHash: digest, metadataHash,
+	});
 	return createHmac('sha256', secret).update(canonicalRequest).digest('hex');
 }
 

@@ -10,12 +10,13 @@
 		"start": "node src/server.js",
 		"test": "vitest run",
 		"test:watch": "vitest",
-		"check": "node --check src/server.js"
+		"check": "node --check src/server.js && node --check src/smtp/outbound-server.js"
 	},
 	"dependencies": {
 		"fastify": "5.12.1",
 		"imapflow": "1.7.8",
-		"nodemailer": "9.1.1"
+		"nodemailer": "9.1.1",
+		"smtp-server": "3.19.7"
 	},
 	"devDependencies": {
 		"vitest": "4.1.11"

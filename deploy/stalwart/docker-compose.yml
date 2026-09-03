@@ -12,6 +12,10 @@ services:
       - "25"
     volumes:
       - ${STALWART_DATA_DIR:-./data/stalwart}:/opt/stalwart
+    secrets:
+      - source: outbound_smtp_password
+        target: outbound_smtp_password
+        mode: 0400
     networks:
       - mail_internal
     security_opt:
@@ -43,8 +47,12 @@ services:
       BRIDGE_HMAC_SECRET_FILE: /run/secrets/bridge_hmac_key
       STALWART_IMAP_PASSWORD_FILE: /run/secrets/bridge_imap_password
       BRIDGE_STATE_DIR: /var/lib/mail-bridge
+      OUTBOUND_SMTP_HOST: 0.0.0.0
+      OUTBOUND_SMTP_PORT: "2525"
+      OUTBOUND_SMTP_PASSWORD_FILE: /run/secrets/outbound_smtp_password
     expose:
       - "8080"
+      - "2525"
     secrets:
       - source: stalwart_admin_token
         target: stalwart_admin_token
@@ -58,6 +66,11 @@ services:
         mode: 0400
       - source: bridge_imap_password
         target: bridge_imap_password
+        uid: "10001"
+        gid: "10001"
+        mode: 0400
+      - source: outbound_smtp_password
+        target: outbound_smtp_password
         uid: "10001"
         gid: "10001"
         mode: 0400
@@ -132,5 +145,7 @@ secrets:
     file: ${BRIDGE_HMAC_KEY_FILE:-./secrets/bridge_hmac_key}
   bridge_imap_password:
     file: ${BRIDGE_IMAP_PASSWORD_FILE:-./secrets/bridge_imap_password}
+  outbound_smtp_password:
+    file: ${OUTBOUND_SMTP_PASSWORD_FILE:-./secrets/outbound_smtp_password}
   cloudflared_tunnel_credentials:
     file: ${CLOUDFLARED_TUNNEL_CREDENTIALS_FILE:-./secrets/cloudflared_tunnel_credentials.json}

@@ -23,8 +23,170 @@
  */
 
 import { EmailMessage } from 'cloudflare:email';
+import { enqueueSentSync } from './sent-sync-outbox-service';
+
+const SENT_APPEND_PATH = '/v1/sent-append';
+const DEFAULT_BRIDGE_TIMEOUT_MS = 20_000;
+const DEFAULT_BRIDGE_ATTEMPTS = 3;
+const encoder = new TextEncoder();
+
+function _bytesView(value) {
+	if (typeof value === 'string') return encoder.encode(value);
+	if (value instanceof ArrayBuffer) return new Uint8Array(value);
+	if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+	throw new TypeError('raw MIME must be a string or byte buffer');
+}
+
+function _hex(bytes) {
+	return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function _sha256(value) {
+	return _hex(new Uint8Array(await crypto.subtle.digest('SHA-256', _bytesView(value))));
+}
+
+async function _hmac(secret, canonical) {
+	const key = await crypto.subtle.importKey(
+		'raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'],
+	);
+	return _hex(new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(canonical))));
+}
+
+function _positiveNumber(value, fallback) {
+	const number = Number(value);
+	return Number.isFinite(number) && number > 0 ? number : fallback;
+}
+
+function _bridgeBaseUrl(value) {
+	const url = new URL(String(value || ''));
+	if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+		throw new TypeError('MAIL_BRIDGE_URL is invalid');
+	}
+	if (url.pathname !== '/' && url.pathname !== '') throw new TypeError('MAIL_BRIDGE_URL must not contain a path');
+	return url.toString().replace(/\/$/, '');
+}
+
+function _safeAccount(value) {
+	const account = _extractEmail(value)?.toLowerCase();
+	if (!account || /[\r\n]/.test(account)) throw new TypeError('from account is invalid');
+	return account;
+}
+
+async function _wait(milliseconds) {
+	await new Promise(resolve => setTimeout(resolve, milliseconds));
+}
+
+export async function syncToStalwartSent(env, fromEmail, rawMime, {
+	fetchImpl = globalThis.fetch,
+	now = Date.now,
+	randomUUID = crypto.randomUUID.bind(crypto),
+	wait = _wait,
+	idempotencyKey: suppliedIdempotencyKey = null,
+} = {}) {
+	const baseUrl = _bridgeBaseUrl(env?.MAIL_BRIDGE_URL);
+	const secret = String(env?.MAIL_BRIDGE_HMAC_KEY || '').trim();
+	if (!secret || /[\r\n]/.test(secret)) throw new TypeError('MAIL_BRIDGE_HMAC_KEY is required');
+	const account = _safeAccount(fromEmail);
+	const body = _bytesView(rawMime);
+	const bodyHash = await _sha256(body);
+	const accountHash = await _sha256(`${account}\0${bodyHash}`);
+	const idempotencyKey = suppliedIdempotencyKey || `sent:${accountHash}`;
+	const timeoutMs = _positiveNumber(env?.MAIL_BRIDGE_TIMEOUT_MS, DEFAULT_BRIDGE_TIMEOUT_MS);
+	const attempts = Math.min(5, Math.floor(_positiveNumber(env?.MAIL_BRIDGE_SENT_ATTEMPTS, DEFAULT_BRIDGE_ATTEMPTS)));
+	let lastError;
+
+	for (let attempt = 1; attempt <= attempts; attempt += 1) {
+		const timestamp = String(Math.floor(Number(now()) / 1000));
+		const nonce = String(randomUUID());
+		if (!/^\d+$/.test(timestamp) || !nonce || /[\r\n]/.test(nonce)) throw new TypeError('invalid signing input');
+		const canonical = ['POST', SENT_APPEND_PATH, timestamp, nonce, bodyHash].join('\n');
+		const signature = await _hmac(secret, canonical);
+		const controller = new AbortController();
+		const timer = setTimeout(() => controller.abort(), timeoutMs);
+		try {
+			const response = await fetchImpl(`${baseUrl}${SENT_APPEND_PATH}`, {
+				method: 'POST',
+				redirect: 'manual',
+				headers: {
+					'content-type': 'message/rfc822',
+					'x-bridge-timestamp': timestamp,
+					'x-bridge-nonce': nonce,
+					'x-bridge-content-sha256': bodyHash,
+					'x-bridge-signature': signature,
+					'x-idempotency-key': idempotencyKey,
+					'x-mail-account': account,
+				},
+				body,
+				signal: controller.signal,
+			});
+			if (response.ok) {
+				await response.arrayBuffer();
+				return { idempotencyKey, attempts: attempt };
+			}
+			const retryable = response.status === 408 || response.status === 429 || response.status >= 500;
+			lastError = Object.assign(new Error(`Bridge Sent append rejected with status ${response.status}`), {
+				code: `BRIDGE_HTTP_${response.status}`,
+				retryable,
+			});
+			if (!retryable) throw lastError;
+		} catch (error) {
+			if (controller.signal.aborted || error?.name === 'AbortError') {
+				lastError = Object.assign(new Error('Bridge Sent append timed out'), { code: 'BRIDGE_TIMEOUT', retryable: true });
+			} else if (error === lastError) {
+				// 已完成脱敏和分类。
+			} else {
+				lastError = Object.assign(new Error('Bridge Sent append network failure'), {
+					code: 'BRIDGE_NETWORK_ERROR', retryable: true,
+				});
+			}
+			if (!lastError.retryable) throw lastError;
+		} finally {
+			clearTimeout(timer);
+		}
+		if (attempt < attempts) await wait(Math.min(1_000, 100 * (2 ** (attempt - 1))));
+	}
+	throw lastError;
+}
 
 const cfEmailService = {
+	buildRawMime,
+	syncToStalwartSent,
+
+	async sendRaw(env, { from, to, rawMime }) {
+		if (!env.EMAIL) {
+			const error = new Error('EMAIL binding not configured');
+			error.code = 'E_NO_BINDING';
+			throw error;
+		}
+		const fromEmail = _extractEmail(from);
+		const recipients = _arrayify(to).map(_extractEmail).filter(Boolean);
+		if (!fromEmail || recipients.length !== 1) {
+			const error = new Error('Invalid raw email envelope');
+			error.code = 'E_INVALID_ENVELOPE';
+			throw error;
+		}
+		const bytes = rawMime instanceof ArrayBuffer
+			? new Uint8Array(rawMime)
+			: new Uint8Array(rawMime.buffer, rawMime.byteOffset, rawMime.byteLength);
+		const results = [];
+		for (const recipient of recipients) {
+			try {
+				const message = new EmailMessage(fromEmail, recipient, new Response(bytes).body);
+				const response = await env.EMAIL.send(message);
+				results.push({ ok: true, messageId: response?.messageId || null });
+			} catch (error) {
+				// 地址、MIME 和底层异常文本都不进入日志。
+				console.warn('[CF Email] raw delivery failed', { code: error?.code || 'UNKNOWN' });
+				results.push({ ok: false, errorCode: error?.code || 'UNKNOWN' });
+			}
+		}
+		if (!results.some(item => item.ok)) {
+			const error = new Error('Raw email delivery failed');
+			error.code = 'E_RAW_DELIVERY';
+			throw error;
+		}
+		return { success: true, results };
+	},
 
 	async send(env, form) {
 
@@ -98,14 +260,16 @@ const cfEmailService = {
 		// sent message in Outlook. Verified 2026-07-28 by round-trip probe.
 		// Multi-recipient sends get one id per recipient; we use the first, which
 		// is also the one persisted on the email row.
-		if (env.MAIL_BRIDGE_URL && env.MAIL_BRIDGE_KEY && !form.skipSentSync) {
+		if (env.MAIL_BRIDGE_URL && env.MAIL_BRIDGE_HMAC_KEY && !form.skipSentSync) {
 			const firstOk = results.find(r => r.ok && r.messageId);
 			if (!firstOk) {
 				console.warn('[CF Email] no messageId returned; Sent copy keeps the local Message-ID (replies may not thread)');
 			}
 			const sentMime = firstOk ? _replaceMessageId(rawMime, firstOk.messageId) : rawMime;
 			try {
-				await _syncToStalwartSent(env, fromEmail, sentMime);
+				await enqueueSentSync(env, { account: fromEmail, rawMime: sentMime }, {
+					deliver: syncToStalwartSent,
+				});
 			} catch (e) {
 				console.warn(`[CF Email] Stalwart Sent sync failed (non-fatal): ${e.message}`);
 			}
@@ -114,22 +278,6 @@ const cfEmailService = {
 		return { success: true, results };
 	}
 };
-
-async function _syncToStalwartSent(env, fromEmail, rawMime) {
-	const url = `${env.MAIL_BRIDGE_URL.replace(/\/$/, '')}/api/sent-append`;
-	const resp = await fetch(url, {
-		method: 'POST',
-		headers: {
-			'Content-Type': 'application/json',
-			'X-API-Key': env.MAIL_BRIDGE_KEY,
-		},
-		body: JSON.stringify({ from: fromEmail, rawMime }),
-	});
-	if (!resp.ok) {
-		const txt = await resp.text().catch(() => '');
-		throw new Error(`bridge ${resp.status}: ${txt.slice(0, 200)}`);
-	}
-}
 
 /**
  * Swap the top-level `Message-ID:` header for the one CF actually sent under.
@@ -154,7 +302,7 @@ function _replaceMessageId(rawMime, messageId) {
 // Raw MIME builder
 // ============================================================================
 
-function _buildRawMime(form, fromEmail) {
+export function buildRawMime(form, fromEmail = _extractEmail(form?.from)) {
 
 	const fromHeader = _formatAddress(form.from);
 	const toList = _arrayify(form.to).map(_formatAddress);
@@ -216,6 +364,8 @@ function _buildRawMime(form, fromEmail) {
 
 	return lines.join('\r\n');
 }
+
+const _buildRawMime = buildRawMime;
 
 function _appendBody(lines, hasHtml, hasText, html, text, nested, mixBoundary) {
 

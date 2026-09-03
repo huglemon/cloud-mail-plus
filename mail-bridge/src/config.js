@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 const DEFAULTS = Object.freeze({
 	host: '0.0.0.0',
 	port: 3000,
@@ -6,6 +8,10 @@ const DEFAULTS = Object.freeze({
 	stalwartSmtpPort: 25,
 	stalwartImapHost: 'stalwart',
 	stalwartImapPort: 143,
+	outboundSmtpHost: '0.0.0.0',
+	outboundSmtpPort: 2525,
+	outboundMaxBytes: 25 * 1024 * 1024,
+	outboundMaxRecipients: 50,
 });
 
 function required(env, name, readSecretFile) {
@@ -31,6 +37,26 @@ function httpUrl(value, name) {
 		throw new TypeError(`${name} must use http or https`);
 	}
 	return url.toString().replace(/\/$/, '');
+}
+
+function rawSendUrl(value, name) {
+	const url = new URL(value);
+	if (
+		!['http:', 'https:'].includes(url.protocol)
+		|| url.username || url.password || url.search || url.hash
+		|| url.pathname !== '/api/external/send-raw'
+	) {
+		throw new TypeError(`${name} must be an HTTP(S) /api/external/send-raw URL without credentials, query, or fragment`);
+	}
+	return url.toString();
+}
+
+function domainList(value, name) {
+	const domains = String(value || '').split(',').map((item) => item.trim().toLowerCase()).filter(Boolean);
+	if (domains.length === 0 || domains.some((domain) => !/^[a-z0-9.-]+$/.test(domain))) {
+		throw new TypeError(`${name} must contain at least one valid domain`);
+	}
+	return Object.freeze([...new Set(domains)]);
 }
 
 export function loadConfig(env = process.env, { readSecretFile = readFileSync } = {}) {
@@ -68,8 +94,27 @@ export function loadConfig(env = process.env, { readSecretFile = readFileSync } 
 		),
 		stalwartImapUser: required(env, 'STALWART_IMAP_USER', readSecretFile),
 		stalwartImapPassword: required(env, 'STALWART_IMAP_PASSWORD', readSecretFile),
+		cloudMailRawSendUrl: rawSendUrl(
+			required(env, 'CLOUD_MAIL_RAW_SEND_URL', readSecretFile),
+			'CLOUD_MAIL_RAW_SEND_URL',
+		),
+		outboundSmtpHost: env.OUTBOUND_SMTP_HOST?.trim() || DEFAULTS.outboundSmtpHost,
+		outboundSmtpPort: positiveInteger(
+			env.OUTBOUND_SMTP_PORT, 'OUTBOUND_SMTP_PORT', DEFAULTS.outboundSmtpPort,
+		),
+		outboundSmtpUsername: required(env, 'OUTBOUND_SMTP_USERNAME', readSecretFile),
+		outboundSmtpPassword: required(env, 'OUTBOUND_SMTP_PASSWORD', readSecretFile),
+		outboundAllowedSenderDomains: domainList(
+			required(env, 'OUTBOUND_ALLOWED_SENDER_DOMAINS', readSecretFile),
+			'OUTBOUND_ALLOWED_SENDER_DOMAINS',
+		),
+		outboundMaxBytes: positiveInteger(
+			env.OUTBOUND_MAX_BYTES, 'OUTBOUND_MAX_BYTES', DEFAULTS.outboundMaxBytes,
+		),
+		outboundMaxRecipients: positiveInteger(
+			env.OUTBOUND_MAX_RECIPIENTS, 'OUTBOUND_MAX_RECIPIENTS', DEFAULTS.outboundMaxRecipients,
+		),
 	});
 }
 
 export { DEFAULTS };
-import { readFileSync } from 'node:fs';

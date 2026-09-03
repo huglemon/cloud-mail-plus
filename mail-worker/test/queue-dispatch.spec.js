@@ -29,6 +29,16 @@ describe('Worker queue dispatch', () => {
 		expect(consumeInbound).not.toHaveBeenCalled();
 	});
 
+	it('dispatches the persistent Sent synchronization queue', async () => {
+		const consumeSentSync = vi.fn().mockResolvedValue('sent-result');
+		await expect(dispatchQueue(
+			{ queue: 'custom-sent-sync' },
+			{ SENT_SYNC_QUEUE_NAME: 'custom-sent-sync' },
+			{ consumeInbound: vi.fn(), consumeEmailEvents: vi.fn(), consumeSentSync },
+		)).resolves.toBe('sent-result');
+		expect(consumeSentSync).toHaveBeenCalledOnce();
+	});
+
 	it('throws for an unknown queue instead of acknowledging it as an email event', async () => {
 		await expect(dispatchQueue(
 			{ queue: 'unknown' },
