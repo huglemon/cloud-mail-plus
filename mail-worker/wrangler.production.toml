@@ -101,7 +101,8 @@ max_retries = 5
 dead_letter_queue = "cloud-mail-stalwart-sent-dlq"
 
 [vars]
-domain = '["inwindoverseas.com","winwinstar.com","charcoalgo.com","jasminebusiness.com","handanyimucharcoal.com"]'
+# 业务邮箱域名只有 charcoalgo.com；基础设施域名通过 routes/服务变量单独配置。
+domain = '["charcoalgo.com"]'
 admin = "admin@inwindoverseas.com"
 MAIL_BRIDGE_URL = "https://bridge-mail.inwindoverseas.com"
 MAIL_PROTOCOL_HOST = "imap.inwindoverseas.com"

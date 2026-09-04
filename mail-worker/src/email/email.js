@@ -117,8 +117,10 @@ export async function email(message, env, ctx) {
 			accountId: account ? account.accountId : 0,
 			rawKey: rawStored.rawKey,
 			sourceKey: rawStored.sourceKey,
-			stalwartSyncStatus: account ? 'PENDING' : 'SKIPPED',
-			stalwartSyncError: account ? '' : 'ACCOUNT_NOT_FOUND',
+			// 管理员账号是后台控制账号，不属于 Stalwart 业务邮箱集合。
+			// 邮件仍保存在 Cloud Mail，但不应进入 Stalwart 同步队列。
+			stalwartSyncStatus: account && userRow.email !== env.admin ? 'PENDING' : 'SKIPPED',
+			stalwartSyncError: account ? (userRow.email !== env.admin ? '' : 'ADMIN_UNMANAGED') : 'ACCOUNT_NOT_FOUND',
 			ingestState: 'RAW_STORED',
 			postReceiveState: 'PENDING',
 			isDel: isDel.DELETE,
@@ -144,7 +146,7 @@ export async function email(message, env, ctx) {
 		let emailRow = await emailService.receive({ env }, params, cidAttachments, r2Domain);
 		const completedDuplicate = emailRow.duplicate && emailRow.status !== emailConst.status.SAVING;
 		if (completedDuplicate) {
-			await enqueueInboundSync(env, emailRow);
+			if (account && userRow.email !== env.admin) await enqueueInboundSync(env, emailRow);
 			if (emailRow.postReceiveState === 'COMPLETE') return;
 		} else {
 			attachments.forEach(attachment => {
@@ -159,7 +161,7 @@ export async function email(message, env, ctx) {
 
 			emailRow = await emailService.completeReceive({ env }, account ? emailConst.status.RECEIVE : emailConst.status.NOONE, emailRow.emailId);
 			if (!emailRow) throw new Error('Email cannot be completed before raw MIME is stored');
-			await enqueueInboundSync(env, emailRow);
+			if (account && userRow.email !== env.admin) await enqueueInboundSync(env, emailRow);
 		}
 
 		const postReceiveRow = await emailService.claimPostReceive({ env }, emailRow.emailId);
