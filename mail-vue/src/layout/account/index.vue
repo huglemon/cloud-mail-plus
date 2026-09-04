@@ -10,9 +10,6 @@
                  @click="changeAccount(item)">
           <div class="account">
             {{ item.email }}
-            <el-tag v-if="item.mailAccessStatus" class="mail-status" size="small" effect="plain">
-              {{ mailStatusLabel(item.mailAccessStatus) }}
-            </el-tag>
           </div>
           <div class="opt">
             <div class="send-email" @click.stop>
@@ -27,7 +24,7 @@
                 <Icon icon="fluent:settings-24-filled" width="21" height="21" color="#909399"/>
                 <template #dropdown>
                   <el-dropdown-menu>
-                    <el-dropdown-item @click="openMailClient(item)">{{ $t('mailClientSettings') }}</el-dropdown-item>
+                    <el-dropdown-item v-if="item.mailAccessStatus === 'AVAILABLE'" @click="openMailClient(item)">{{ $t('mailClientSettings') }}</el-dropdown-item>
                     <el-dropdown-item v-if="hasPerm('email:send')" @click="openSetName(item)">{{ $t('rename') }}</el-dropdown-item>
                     <el-dropdown-item v-if="canForward" @click="openForward(item)">{{ $t('mailForwarding') }}</el-dropdown-item>
                     <el-dropdown-item v-if="item.accountId !== userStore.user.account.accountId" @click="setAsTop(item, index)">{{ $t('pin') }}</el-dropdown-item>
@@ -313,17 +310,6 @@ function setAllReceive(account) {
 
 function showNullSetting(item) {
   return false
-}
-
-function mailStatusLabel(status) {
-  const key = ({
-    AVAILABLE: 'mailStatusAvailable',
-    CONFIGURING: 'mailStatusConfiguring',
-    RETRYING: 'mailStatusRetrying',
-    FAILED: 'mailStatusFailed',
-    DISABLED: 'mailStatusDisabled'
-  })[status]
-  return key ? t(key) : status
 }
 
 async function openMailClient(accountItem) {

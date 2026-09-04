@@ -317,6 +317,8 @@ let scrollTop = 0
 const latestEmail = ref(null)
 const scrollbarRef = ref(null)
 let reqLock = false
+let requestSerial = 0
+let refreshQueued = false
 let isMobile = ref(innerWidth < 1367)
 let skeletonRows = 0
 const timePaddingRight = ref('');
@@ -828,11 +830,19 @@ function jumpDetails(email) {
 
 function getEmailList(refresh = false) {
 
-  if (reqLock) return;
+  if (reqLock) {
+    if (refresh) {
+      // 账号切换或刷新期间，当前请求结束后补发一次刷新请求。
+      requestSerial++
+      refreshQueued = true
+    }
+    return;
+  }
 
   let emailId = emailList.length > 0 ? emailList.at(-1).emailId : 0;
 
   reqLock = true
+  const currentRequestSerial = ++requestSerial
 
   if (!refresh) {
 
@@ -856,6 +866,7 @@ function getEmailList(refresh = false) {
   let start = Date.now();
 
   props.getEmailList(emailId, queryParam.size).then(async data => {
+    if (currentRequestSerial !== requestSerial) return
     let end = Date.now();
     let duration = end - start;
     if (duration < 300 && !emailId) {
@@ -886,6 +897,10 @@ function getEmailList(refresh = false) {
   }).finally(() => {
     loading.value = false
     reqLock = false
+    if (refreshQueued) {
+      refreshQueued = false
+      getEmailList(true)
+    }
   })
 }
 
