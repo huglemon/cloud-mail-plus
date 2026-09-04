@@ -79,7 +79,9 @@ export function createProvisioningReconcileHandlers({
 		async get(c) {
 			noStore(c);
 			const operator = requireAdmin(c);
-			const domain = c.req.query('domain');
+			const configuredDomain = String(c.env.STALWART_DOMAIN || '').trim().toLowerCase();
+			const domain = String(c.req.query('domain') || configuredDomain).trim().toLowerCase();
+			if (configuredDomain && domain !== configuredDomain) throw new BizError('Only the configured Stalwart domain can be reconciled', 400);
 			const observedPrincipals = await fetchSnapshot(c.env, domain);
 			const reconciliation = await plan(c.env.db, { domain, observedPrincipals });
 			audit(operator, reconciliation.domain);
@@ -95,7 +97,10 @@ export function createProvisioningReconcileHandlers({
 			} catch {
 				throw new BizError('Valid JSON body is required', 400);
 			}
-			const { domain, batchSize } = validateApplyBody(body);
+			const { domain: requestedDomain, batchSize } = validateApplyBody(body);
+			const configuredDomain = String(c.env.STALWART_DOMAIN || '').trim().toLowerCase();
+			const domain = String(requestedDomain || configuredDomain).trim().toLowerCase();
+			if (configuredDomain && domain !== configuredDomain) throw new BizError('Only the configured Stalwart domain can be reconciled', 400);
 			if (!c.env.PROVISIONING_QUEUE?.send) {
 				throw new BizError('PROVISIONING_QUEUE is not configured', 503);
 			}

@@ -101,9 +101,11 @@ max_retries = 5
 dead_letter_queue = "cloud-mail-stalwart-sent-dlq"
 
 [vars]
-# 业务邮箱域名只有 charcoalgo.com；基础设施域名通过 routes/服务变量单独配置。
-domain = '["charcoalgo.com"]'
+# Cloud Mail 业务域名总表；这些域名不能因为 Stalwart 只同步一个域名而被停用。
+domain = '["inwindoverseas.com","winwinstar.com","charcoalgo.com","jasminebusiness.com","handanyimucharcoal.com"]'
 admin = "admin@inwindoverseas.com"
+# Stalwart provisioning 与 Cloud Mail 收发域名分离，仅同步该业务域名。
+STALWART_DOMAIN = "charcoalgo.com"
 MAIL_BRIDGE_URL = "https://bridge-mail.inwindoverseas.com"
 MAIL_PROTOCOL_HOST = "imap.inwindoverseas.com"
 MAIL_PROTOCOL_IMAPS_PORT = "993"

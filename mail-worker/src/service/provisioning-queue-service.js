@@ -200,7 +200,7 @@ export async function dispatchDueProvisioningJobs(env, {
 	listDue = listDueProvisioningJobs,
 } = {}) {
 	if (!env?.PROVISIONING_QUEUE?.send) throw new Error('PROVISIONING_QUEUE_NOT_CONFIGURED');
-	const jobs = await listDue(env.db, { now, limit });
+	const jobs = await listDue(env.db, { now, limit, domain: env.STALWART_DOMAIN });
 	let dispatched = 0;
 	let failed = 0;
 	for (const job of jobs) {

@@ -109,7 +109,7 @@ describe('inbound enqueue ordering and retry recovery', () => {
 	});
 
 	it('runs post-receive side effects after a failed enqueue is repaired by Email Routing retry', async () => {
-		const env = { admin: 'admin@example.com', r2: {} };
+		const env = { admin: 'admin@example.com', STALWART_DOMAIN: 'charcoalgo.com', r2: {} };
 		const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
 
 		try {

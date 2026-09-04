@@ -374,18 +374,25 @@ export async function recordProvisioningPermanentFailure(db, {
 	return { jobId, status: 'FAILED_MANUAL', attempts: job.attempts, lastError };
 }
 
-export async function listDueProvisioningJobs(db, { now = new Date(), limit = 20 } = {}) {
+export async function listDueProvisioningJobs(db, { now = new Date(), limit = 20, domain = '' } = {}) {
 	const normalizedLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
+	const normalizedDomain = String(domain || '').trim().toLowerCase();
+	const domainClause = normalizedDomain ? "AND LOWER(SUBSTR(a.email, INSTR(a.email, '@') + 1)) = ?" : '';
+	const bindings = normalizedDomain
+		? [toTimestamp(now), toTimestamp(now), normalizedDomain, normalizedLimit]
+		: [toTimestamp(now), toTimestamp(now), normalizedLimit];
 	const { results = [] } = await db.prepare(`
-		SELECT job_id, account_id, action, generation, idempotency_key,
+		SELECT j.job_id, j.account_id, j.action, j.generation, j.idempotency_key,
 		       status, attempts, next_attempt_at, last_error, claim_token, lease_until
-		FROM provisioning_job
-		WHERE status = 'PENDING'
+		FROM provisioning_job j
+		JOIN account a ON a.account_id = j.account_id
+		WHERE (status = 'PENDING'
 		   OR (status = 'RETRY_WAIT' AND next_attempt_at <= ?)
-		   OR (status = 'RUNNING' AND lease_until IS NOT NULL AND lease_until <= ?)
-		ORDER BY create_time ASC
+		   OR (status = 'RUNNING' AND lease_until IS NOT NULL AND lease_until <= ?))
+		  ${domainClause}
+		ORDER BY j.create_time ASC
 		LIMIT ?
-	`).bind(toTimestamp(now), toTimestamp(now), normalizedLimit).all();
+	`).bind(...bindings).all();
 	return results.map(mapJob);
 }
 
