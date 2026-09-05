@@ -7,6 +7,7 @@ import {
 	planProvisioningReconcile,
 } from '../service/provisioning-reconcile-service';
 import { provisioningMessage } from '../service/provisioning-queue-service';
+import { parseManagedMailDomains } from '../utils/mail-domain-utils.js';
 
 export const MAX_RECONCILE_BATCH_SIZE = 25;
 
@@ -79,9 +80,9 @@ export function createProvisioningReconcileHandlers({
 		async get(c) {
 			noStore(c);
 			const operator = requireAdmin(c);
-			const configuredDomain = String(c.env.STALWART_DOMAIN || '').trim().toLowerCase();
-			const domain = String(c.req.query('domain') || configuredDomain).trim().toLowerCase();
-			if (configuredDomain && domain !== configuredDomain) throw new BizError('Only the configured Stalwart domain can be reconciled', 400);
+			const configuredDomains = parseManagedMailDomains(c.env);
+			const domain = String(c.req.query('domain') || configuredDomains[0] || '').trim().toLowerCase();
+			if (configuredDomains.length && !configuredDomains.includes(domain)) throw new BizError('Only configured Stalwart domains can be reconciled', 400);
 			const observedPrincipals = await fetchSnapshot(c.env, domain);
 			const reconciliation = await plan(c.env.db, { domain, observedPrincipals });
 			audit(operator, reconciliation.domain);
@@ -98,9 +99,9 @@ export function createProvisioningReconcileHandlers({
 				throw new BizError('Valid JSON body is required', 400);
 			}
 			const { domain: requestedDomain, batchSize } = validateApplyBody(body);
-			const configuredDomain = String(c.env.STALWART_DOMAIN || '').trim().toLowerCase();
-			const domain = String(requestedDomain || configuredDomain).trim().toLowerCase();
-			if (configuredDomain && domain !== configuredDomain) throw new BizError('Only the configured Stalwart domain can be reconciled', 400);
+			const configuredDomains = parseManagedMailDomains(c.env);
+			const domain = String(requestedDomain || configuredDomains[0] || '').trim().toLowerCase();
+			if (configuredDomains.length && !configuredDomains.includes(domain)) throw new BizError('Only configured Stalwart domains can be reconciled', 400);
 			if (!c.env.PROVISIONING_QUEUE?.send) {
 				throw new BizError('PROVISIONING_QUEUE is not configured', 503);
 			}

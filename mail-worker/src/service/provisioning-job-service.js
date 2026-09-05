@@ -374,12 +374,15 @@ export async function recordProvisioningPermanentFailure(db, {
 	return { jobId, status: 'FAILED_MANUAL', attempts: job.attempts, lastError };
 }
 
-export async function listDueProvisioningJobs(db, { now = new Date(), limit = 20, domain = '' } = {}) {
+export async function listDueProvisioningJobs(db, { now = new Date(), limit = 20, domain = '', domains = [] } = {}) {
 	const normalizedLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
-	const normalizedDomain = String(domain || '').trim().toLowerCase();
-	const domainClause = normalizedDomain ? "AND LOWER(SUBSTR(a.email, INSTR(a.email, '@') + 1)) = ?" : '';
-	const bindings = normalizedDomain
-		? [toTimestamp(now), toTimestamp(now), normalizedDomain, normalizedLimit]
+	const normalizedDomains = [...new Set((domains.length ? domains : [domain])
+		.map((value) => String(value || '').trim().toLowerCase()).filter(Boolean))];
+	const domainClause = normalizedDomains.length
+		? `AND LOWER(SUBSTR(a.email, INSTR(a.email, '@') + 1)) IN (${normalizedDomains.map(() => '?').join(', ')})`
+		: '';
+	const bindings = normalizedDomains.length
+		? [toTimestamp(now), toTimestamp(now), ...normalizedDomains, normalizedLimit]
 		: [toTimestamp(now), toTimestamp(now), normalizedLimit];
 	const { results = [] } = await db.prepare(`
 		SELECT j.job_id, j.account_id, j.action, j.generation, j.idempotency_key,

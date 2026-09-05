@@ -14,6 +14,7 @@ import forwardService from '../service/forward-service';
 import { readRawMimeBytes, storeRawEmail } from '../service/raw-email-service';
 import { enqueueInboundSync } from '../service/inbound-sync-service';
 import { normalizeContentId, normalizeDisposition } from '../utils/mime-utils';
+import { isManagedMailDomain } from '../utils/mail-domain-utils.js';
 
 export async function email(message, env, ctx) {
 	let postReceiveClaimed = false;
@@ -74,9 +75,8 @@ export async function email(message, env, ctx) {
 		if (account) {
 			 userRow = await userService.selectByIdIncludeDel({ env: env }, account.userId);
 		}
-		const stalwartDomain = String(env.STALWART_DOMAIN || '').trim().toLowerCase();
 		const accountDomain = account ? emailUtils.getDomain(account.email).toLowerCase() : '';
-		const isStalwartAccount = Boolean(account && accountDomain === stalwartDomain);
+		const isStalwartAccount = Boolean(account && isManagedMailDomain(env, accountDomain));
 
 		if (account && userRow.email !== env.admin) {
 

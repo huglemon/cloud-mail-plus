@@ -105,7 +105,7 @@ dead_letter_queue = "cloud-mail-stalwart-sent-dlq"
 domain = '["inwindoverseas.com","winwinstar.com","charcoalgo.com","jasminebusiness.com","handanyimucharcoal.com"]'
 admin = "admin@inwindoverseas.com"
 # Stalwart provisioning 与 Cloud Mail 收发域名分离，仅同步该业务域名。
-STALWART_DOMAIN = "charcoalgo.com"
+STALWART_DOMAINS = "charcoalgo.com,handanyimucharcoal.com"
 MAIL_BRIDGE_URL = "https://bridge-mail.inwindoverseas.com"
 MAIL_PROTOCOL_HOST = "imap.inwindoverseas.com"
 MAIL_PROTOCOL_IMAPS_PORT = "993"
