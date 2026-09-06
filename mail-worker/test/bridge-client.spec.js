@@ -110,6 +110,21 @@ describe('Worker Mail Bridge client', () => {
 		expect(error.message).not.toContain(hmacSecret);
 	});
 
+	it('retries an in-progress delivery even when the Bridge returns HTTP 409', async () => {
+		const client = clientWith(vi.fn(async () => new Response(JSON.stringify({
+			error: 'DELIVERY_IN_PROGRESS',
+			requestId: 'req-safe',
+		}), { status: 409 })));
+
+		await expect(client.deliverInbound({
+			rawMime,
+			recipient: 'owner@charcoalgo.com',
+			idempotencyKey: 'inbound:source-1',
+		})).rejects.toMatchObject({
+			code: 'DELIVERY_IN_PROGRESS', status: 409, retryable: true, permanent: false,
+		});
+	});
+
 	it.each([408, 429, 500, 502, 503, 504])('classifies HTTP %i as retryable', async (status) => {
 		const client = clientWith(vi.fn(async () => new Response('{}', { status })));
 		await expect(client.deliverInbound({

@@ -1,5 +1,8 @@
 const INBOUND_PATH = '/v1/inbound';
-const DEFAULT_TIMEOUT_MS = 20_000;
+// Inbound MIME delivery can include large attachments and a post-delivery IMAP
+// placement check. Keep the Worker timeout aligned with the Bridge's 60s
+// request timeout so a completed delivery is not mistaken for a failure.
+const DEFAULT_TIMEOUT_MS = 60_000;
 const encoder = new TextEncoder();
 
 export class BridgeRequestError extends Error {
@@ -172,7 +175,13 @@ export function createBridgeClient({
 					const metadata = await responseMetadata(response);
 					const details = { status: response.status, requestId: metadata.requestId };
 					const code = metadata.code || `BRIDGE_HTTP_${response.status}`;
-					if (response.status === 408 || response.status === 429 || response.status >= 500) {
+					if (
+						code === 'DELIVERY_IN_PROGRESS'
+						|| code === 'DELIVERY_UNCERTAIN'
+						|| response.status === 408
+						|| response.status === 429
+						|| response.status >= 500
+					) {
 						throw new RetryableBridgeError(code, undefined, details);
 					}
 					throw new PermanentBridgeError(code, undefined, details);
