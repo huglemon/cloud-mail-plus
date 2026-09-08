@@ -16,6 +16,7 @@ import saltHashUtils from '../utils/crypto-utils';
 import constant from '../const/constant';
 import { t } from '../i18n/i18n'
 import reqUtils from '../utils/req-utils';
+import verifyUtils from '../utils/verify-utils';
 import {oauth} from "../entity/oauth";
 import {
 	createUserWithAccount,
