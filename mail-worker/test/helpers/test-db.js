@@ -66,6 +66,7 @@ export function createProvisioningTestDb() {
 			account_id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
 			user_id INTEGER NOT NULL,
 			email TEXT NOT NULL COLLATE NOCASE,
+			status INTEGER NOT NULL DEFAULT 0,
 			is_del INTEGER NOT NULL DEFAULT 0,
 			create_time TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 		);

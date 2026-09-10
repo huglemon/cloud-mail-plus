@@ -386,12 +386,12 @@ export async function listDueProvisioningJobs(db, { now = new Date(), limit = 20
 		: [toTimestamp(now), toTimestamp(now), normalizedLimit];
 	const { results = [] } = await db.prepare(`
 		SELECT j.job_id, j.account_id, j.action, j.generation, j.idempotency_key,
-		       status, attempts, next_attempt_at, last_error, claim_token, lease_until
+		       j.status, j.attempts, j.next_attempt_at, j.last_error, j.claim_token, j.lease_until
 		FROM provisioning_job j
 		JOIN account a ON a.account_id = j.account_id
-		WHERE (status = 'PENDING'
-		   OR (status = 'RETRY_WAIT' AND next_attempt_at <= ?)
-		   OR (status = 'RUNNING' AND lease_until IS NOT NULL AND lease_until <= ?))
+		WHERE (j.status = 'PENDING'
+		   OR (j.status = 'RETRY_WAIT' AND j.next_attempt_at <= ?)
+		   OR (j.status = 'RUNNING' AND j.lease_until IS NOT NULL AND j.lease_until <= ?))
 		  ${domainClause}
 		ORDER BY j.create_time ASC
 		LIMIT ?
