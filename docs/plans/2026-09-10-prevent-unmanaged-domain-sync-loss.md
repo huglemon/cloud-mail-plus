@@ -256,4 +256,3 @@ Expected: each eligible historical row progresses to `QUEUED` then `SYNCED`; non
 git add docs/plans/2026-09-10-prevent-unmanaged-domain-sync-loss.md
 git commit -m "docs: plan managed-domain sync recovery"
 ```
-
