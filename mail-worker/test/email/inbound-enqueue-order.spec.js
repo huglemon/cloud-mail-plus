@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
 	selectPrincipalState: vi.fn(),
 	forward: vi.fn(),
 	sendEmailToBot: vi.fn(),
+	selectAccount: vi.fn(),
+	selectUser: vi.fn(),
 }));
 
 vi.mock('../../src/service/email-service', () => ({
@@ -38,10 +40,10 @@ vi.mock('../../src/service/raw-email-service', () => ({
 	storeRawEmail: vi.fn(async () => ({ rawKey: 'raw-mail/test.eml', sourceKey: 'source-1' })),
 }));
 vi.mock('../../src/service/account-service', () => ({
-	default: { selectByEmailIncludeDel: vi.fn(async () => ({ accountId: 10, userId: 20, email: 'owner@charcoalgo.com' })) },
+	default: { selectByEmailIncludeDel: mocks.selectAccount },
 }));
 vi.mock('../../src/service/user-service', () => ({
-	default: { selectByIdIncludeDel: vi.fn(async () => ({ userId: 20, email: 'login@example.com' })) },
+	default: { selectByIdIncludeDel: mocks.selectUser },
 }));
 vi.mock('../../src/service/role-service', () => ({
 	default: {
@@ -89,6 +91,8 @@ function message() {
 describe('inbound enqueue ordering and retry recovery', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		mocks.selectAccount.mockResolvedValue({ accountId: 10, userId: 20, email: 'owner@charcoalgo.com' });
+		mocks.selectUser.mockResolvedValue({ userId: 20, email: 'login@example.com' });
 		mocks.receive
 			.mockResolvedValueOnce({ emailId: 1, accountId: 10, userId: 20, status: 6 })
 			.mockResolvedValueOnce({
@@ -146,6 +150,24 @@ describe('inbound enqueue ordering and retry recovery', () => {
 			stalwartSyncStatus: 'SKIPPED', stalwartSyncError: 'UNMANAGED_DOMAIN',
 		});
 		expect(mocks.enqueueInboundSync).not.toHaveBeenCalled();
+	});
+
+	it('queues an admin-owned business mailbox while excluding only the admin mailbox itself', async () => {
+		prepareSingleSuccessfulDelivery();
+		mocks.selectAccount.mockResolvedValue({ accountId: 10, userId: 1, email: 'kent@charcoalgo.com' });
+		mocks.selectUser.mockResolvedValue({ userId: 1, email: 'admin@inwindoverseas.com' });
+		mocks.selectPrincipalState.mockResolvedValue({
+			desiredState: 'ACTIVE', actualState: 'ACTIVE', principalId: 'f',
+		});
+
+		await email(message(), {
+			admin: 'admin@inwindoverseas.com', r2: {}, STALWART_DOMAINS: 'charcoalgo.com',
+		}, {});
+
+		expect(mocks.receive.mock.calls[0][1]).toMatchObject({
+			stalwartSyncStatus: 'PENDING', stalwartSyncError: '',
+		});
+		expect(mocks.enqueueInboundSync).toHaveBeenCalledOnce();
 	});
 
 	it('runs post-receive side effects after a failed enqueue is repaired by Email Routing retry', async () => {

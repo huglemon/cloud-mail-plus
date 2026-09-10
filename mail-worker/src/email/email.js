@@ -82,6 +82,8 @@ export async function email(message, env, ctx) {
 		const principalActive = principal?.desiredState === 'ACTIVE'
 			&& principal?.actualState === 'ACTIVE' && Boolean(principal?.principalId);
 		const isStalwartAccount = Boolean(account && (domainManaged || principalActive));
+		const isAdminMailbox = Boolean(account && String(account.email || '').trim().toLowerCase()
+			=== String(env.admin || '').trim().toLowerCase());
 		if (principalActive && !domainManaged) {
 			console.error(`[inbound-sync] domain-config-mismatch accountId=${account.accountId} domain=${accountDomain}`);
 		}
@@ -128,11 +130,11 @@ export async function email(message, env, ctx) {
 			accountId: account ? account.accountId : 0,
 			rawKey: rawStored.rawKey,
 			sourceKey: rawStored.sourceKey,
-			// 管理员账号是后台控制账号，不属于 Stalwart 业务邮箱集合。
+			// 仅管理员邮箱本身是后台控制邮箱；管理员名下的业务邮箱仍可同步。
 			// 邮件仍保存在 Cloud Mail，但不应进入 Stalwart 同步队列。
-			stalwartSyncStatus: isStalwartAccount && userRow.email !== env.admin ? 'PENDING' : 'SKIPPED',
+			stalwartSyncStatus: isStalwartAccount && !isAdminMailbox ? 'PENDING' : 'SKIPPED',
 			stalwartSyncError: account
-				? (isStalwartAccount && userRow.email !== env.admin ? '' : 'UNMANAGED_DOMAIN')
+				? (isStalwartAccount && !isAdminMailbox ? '' : 'UNMANAGED_DOMAIN')
 				: 'ACCOUNT_NOT_FOUND',
 			ingestState: 'RAW_STORED',
 			postReceiveState: 'PENDING',
@@ -159,7 +161,7 @@ export async function email(message, env, ctx) {
 		let emailRow = await emailService.receive({ env }, params, cidAttachments, r2Domain);
 		const completedDuplicate = emailRow.duplicate && emailRow.status !== emailConst.status.SAVING;
 		if (completedDuplicate) {
-			if (isStalwartAccount && userRow.email !== env.admin) await enqueueInboundSync(env, emailRow);
+			if (isStalwartAccount && !isAdminMailbox) await enqueueInboundSync(env, emailRow);
 			if (emailRow.postReceiveState === 'COMPLETE') return;
 		} else {
 			attachments.forEach(attachment => {
@@ -174,7 +176,7 @@ export async function email(message, env, ctx) {
 
 			emailRow = await emailService.completeReceive({ env }, account ? emailConst.status.RECEIVE : emailConst.status.NOONE, emailRow.emailId);
 			if (!emailRow) throw new Error('Email cannot be completed before raw MIME is stored');
-			if (isStalwartAccount && userRow.email !== env.admin) await enqueueInboundSync(env, emailRow);
+			if (isStalwartAccount && !isAdminMailbox) await enqueueInboundSync(env, emailRow);
 		}
 
 		const postReceiveRow = await emailService.claimPostReceive({ env }, emailRow.emailId);
