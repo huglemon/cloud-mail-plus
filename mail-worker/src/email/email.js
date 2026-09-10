@@ -15,6 +15,7 @@ import { readRawMimeBytes, storeRawEmail } from '../service/raw-email-service';
 import { enqueueInboundSync } from '../service/inbound-sync-service';
 import { normalizeContentId, normalizeDisposition } from '../utils/mime-utils';
 import { isManagedMailDomain } from '../utils/mail-domain-utils.js';
+import { selectPrincipalState } from '../service/account-provisioning-service.js';
 
 export async function email(message, env, ctx) {
 	let postReceiveClaimed = false;
@@ -76,7 +77,14 @@ export async function email(message, env, ctx) {
 			 userRow = await userService.selectByIdIncludeDel({ env: env }, account.userId);
 		}
 		const accountDomain = account ? emailUtils.getDomain(account.email).toLowerCase() : '';
-		const isStalwartAccount = Boolean(account && isManagedMailDomain(env, accountDomain));
+		const domainManaged = isManagedMailDomain(env, accountDomain);
+		const principal = account ? await selectPrincipalState(env, account.accountId) : null;
+		const principalActive = principal?.desiredState === 'ACTIVE'
+			&& principal?.actualState === 'ACTIVE' && Boolean(principal?.principalId);
+		const isStalwartAccount = Boolean(account && (domainManaged || principalActive));
+		if (principalActive && !domainManaged) {
+			console.error(`[inbound-sync] domain-config-mismatch accountId=${account.accountId} domain=${accountDomain}`);
+		}
 
 		if (account && userRow.email !== env.admin) {
 

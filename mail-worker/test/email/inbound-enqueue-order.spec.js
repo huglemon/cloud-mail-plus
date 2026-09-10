@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
 	completePostReceive: vi.fn(),
 	releasePostReceive: vi.fn(),
 	enqueueInboundSync: vi.fn(),
+	selectPrincipalState: vi.fn(),
 	forward: vi.fn(),
 	sendEmailToBot: vi.fn(),
 }));
@@ -22,6 +23,9 @@ vi.mock('../../src/service/email-service', () => ({
 }));
 vi.mock('../../src/service/inbound-sync-service', () => ({
 	enqueueInboundSync: mocks.enqueueInboundSync,
+}));
+vi.mock('../../src/service/account-provisioning-service', () => ({
+	selectPrincipalState: mocks.selectPrincipalState,
 }));
 vi.mock('../../src/service/forward-service', () => ({
 	default: { forward: mocks.forward },
@@ -106,6 +110,42 @@ describe('inbound enqueue ordering and retry recovery', () => {
 		mocks.enqueueInboundSync
 			.mockRejectedValueOnce(new Error('queue temporarily unavailable'))
 			.mockResolvedValueOnce({ enqueued: true });
+	});
+
+	function prepareSingleSuccessfulDelivery() {
+		mocks.receive.mockReset().mockResolvedValue({ emailId: 1, accountId: 10, userId: 20, status: 6 });
+		mocks.completeReceive.mockReset().mockResolvedValue({
+			emailId: 1, accountId: 10, userId: 20, status: 0, postReceiveState: 'PENDING',
+		});
+		mocks.claimPostReceive.mockReset().mockResolvedValue({ emailId: 1, postReceiveState: 'PROCESSING' });
+		mocks.completePostReceive.mockReset().mockResolvedValue(undefined);
+		mocks.enqueueInboundSync.mockReset().mockResolvedValue({ enqueued: true });
+	}
+
+	it('queues an active Stalwart mailbox when the runtime allowlist is absent', async () => {
+		prepareSingleSuccessfulDelivery();
+		mocks.selectPrincipalState.mockResolvedValue({
+			desiredState: 'ACTIVE', actualState: 'ACTIVE', principalId: 'h',
+		});
+
+		await email(message(), { admin: 'admin@example.com', r2: {}, STALWART_DOMAINS: '' }, {});
+
+		expect(mocks.receive.mock.calls[0][1]).toMatchObject({
+			stalwartSyncStatus: 'PENDING', stalwartSyncError: '',
+		});
+		expect(mocks.enqueueInboundSync).toHaveBeenCalledOnce();
+	});
+
+	it('keeps a Cloud Mail-only mailbox skipped when it has no active principal', async () => {
+		prepareSingleSuccessfulDelivery();
+		mocks.selectPrincipalState.mockResolvedValue(null);
+
+		await email(message(), { admin: 'admin@example.com', r2: {}, STALWART_DOMAINS: '' }, {});
+
+		expect(mocks.receive.mock.calls[0][1]).toMatchObject({
+			stalwartSyncStatus: 'SKIPPED', stalwartSyncError: 'UNMANAGED_DOMAIN',
+		});
+		expect(mocks.enqueueInboundSync).not.toHaveBeenCalled();
 	});
 
 	it('runs post-receive side effects after a failed enqueue is repaired by Email Routing retry', async () => {

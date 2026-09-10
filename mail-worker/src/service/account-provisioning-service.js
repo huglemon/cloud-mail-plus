@@ -87,6 +87,21 @@ async function selectMailAccessRow(db, accountId) {
 	`).bind(accountId).first();
 }
 
+/**
+ * 邮件收件路径使用的最小主体状态读取。已激活的主体可作为域名配置读取异常时的
+ * 安全兜底，避免把本应同步的邮件直接标记为 SKIPPED。
+ */
+export async function selectPrincipalState(env, accountId) {
+	const normalizedAccountId = normalizePositiveInteger(accountId, 'accountId');
+	return await env.db.prepare(`
+		SELECT desired_state AS desiredState, actual_state AS actualState,
+			stalwart_principal_id AS principalId
+		FROM mail_principal_link
+		WHERE account_id = ?
+		LIMIT 1
+	`).bind(normalizedAccountId).first();
+}
+
 function authorizeMailAccess(c, row, userId, { rotate = false } = {}) {
 	if (!row || Number(row.is_del) !== 0 || row.actual_state === 'DELETED') {
 		throw new BizError('Mailbox not found', 404);
