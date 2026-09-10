@@ -58,6 +58,10 @@ export async function monitorInboundSync(env) {
 			OR (e.stalwart_sync_status = 'BLOCKED_PRINCIPAL'
 				AND COALESCE(p.desired_state, '') <> 'UNMANAGED'
 				AND e.stalwart_sync_updated_at >= datetime('now', '-2 hours'))
+			OR (e.stalwart_sync_status = 'SKIPPED'
+				AND e.stalwart_sync_error = 'UNMANAGED_DOMAIN'
+				AND p.actual_state = 'ACTIVE' AND p.desired_state = 'ACTIVE'
+				AND p.stalwart_principal_id IS NOT NULL)
 			OR (e.stalwart_sync_status IN ('PENDING', 'RETRYING')
 				AND e.stalwart_sync_updated_at <= datetime('now', '-10 minutes'))
 		ORDER BY e.email_id DESC LIMIT 20
