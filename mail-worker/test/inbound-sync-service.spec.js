@@ -240,6 +240,29 @@ describe('Stalwart inbound sync', () => {
 			.toEqual({ stalwart_sync_status: 'QUEUED' });
 	});
 
+	it('re-enqueues an active-principal row falsely skipped as unmanaged domain', async () => {
+		const row = seedEligible(sqlite, { syncStatus: 'SKIPPED' });
+		sqlite.prepare("UPDATE email SET stalwart_sync_error = 'UNMANAGED_DOMAIN' WHERE email_id = ?")
+			.run(row.emailId);
+
+		await expect(recoverInboundSync(env)).resolves.toEqual({ recovered: 1, failed: 0 });
+
+		expect(env.INBOUND_SYNC_QUEUE.send).toHaveBeenCalledWith(bodyFor(row));
+		expect(sqlite.prepare('SELECT stalwart_sync_status FROM email WHERE email_id = ?').get(row.emailId))
+			.toEqual({ stalwart_sync_status: 'QUEUED' });
+	});
+
+	it('does not recover an unmanaged skip without an active principal', async () => {
+		const row = seedEligible(sqlite, { syncStatus: 'SKIPPED' });
+		sqlite.prepare("UPDATE email SET stalwart_sync_error = 'UNMANAGED_DOMAIN' WHERE email_id = ?")
+			.run(row.emailId);
+		sqlite.prepare("UPDATE mail_principal_link SET actual_state = 'SUSPENDED' WHERE account_id = ?")
+			.run(row.accountId);
+
+		await expect(recoverInboundSync(env)).resolves.toEqual({ recovered: 0, failed: 0 });
+		expect(env.INBOUND_SYNC_QUEUE.send).not.toHaveBeenCalled();
+	});
+
 	it('re-enqueues stale QUEUED rows without bypassing RETRYING/DLQ limits', async () => {
 		const stale = seedEligible(sqlite, { syncStatus: 'QUEUED' });
 		sqlite.prepare(`

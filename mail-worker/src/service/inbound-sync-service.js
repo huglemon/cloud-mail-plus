@@ -13,7 +13,7 @@ const SYNC_STATUS = Object.freeze({
 });
 
 const ALLOWED_SYNC_TRANSITIONS = Object.freeze({
-	QUEUED: ['PENDING', 'BLOCKED_PRINCIPAL', 'QUEUED', 'RETRYING'],
+	QUEUED: ['PENDING', 'BLOCKED_PRINCIPAL', 'QUEUED', 'RETRYING', 'SKIPPED'],
 	RETRYING: ['PENDING', 'QUEUED', 'RETRYING'],
 	SYNCED: ['PENDING', 'QUEUED', 'RETRYING'],
 	FAILED: ['PENDING', 'QUEUED', 'RETRYING'],
@@ -135,7 +135,7 @@ async function enqueueInboundSyncInternal(env, emailRow, force) {
 	if (!force && ['QUEUED', 'RETRYING', 'SYNCED', 'FAILED', 'SKIPPED', 'BLOCKED_PRINCIPAL'].includes(row?.syncStatus)) {
 		return { enqueued: false, reason: `ALREADY_${row.syncStatus}` };
 	}
-	if (force && ['SYNCED', 'FAILED', 'SKIPPED'].includes(row?.syncStatus)) {
+	if (force && ['SYNCED', 'FAILED'].includes(row?.syncStatus)) {
 		return { enqueued: false, reason: `ALREADY_${row.syncStatus}` };
 	}
 	const reason = skipReason(row);
@@ -171,6 +171,10 @@ export async function recoverInboundSync(env, { limit = 100 } = {}) {
 				AND p.stalwart_principal_id IS NOT NULL)
 			OR (e.stalwart_sync_status = 'QUEUED'
 				AND e.stalwart_sync_updated_at <= datetime('now', '-15 minutes'))
+			OR (e.stalwart_sync_status = 'SKIPPED'
+				AND e.stalwart_sync_error = 'UNMANAGED_DOMAIN'
+				AND p.actual_state = 'ACTIVE' AND p.desired_state = 'ACTIVE'
+				AND p.stalwart_principal_id IS NOT NULL)
 		  )
 		ORDER BY e.email_id
 		LIMIT ?
