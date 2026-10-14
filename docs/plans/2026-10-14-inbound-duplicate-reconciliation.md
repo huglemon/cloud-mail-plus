@@ -50,3 +50,26 @@ mail-bridge/test/inbound-idempotency.spec.js, sent-client.spec.js。
 - 同 Message-ID 不同正文或附件绝不误判成功。
 - Bridge 原始 MIME 和附件不被改写；仅业务摘要用于核验。
 - 任一部署健康检查失败即恢复旧 Bridge 镜像。
+
+## Execution record (2026-10-14)
+
+- Code commit: `eef5c9b`。
+- Bridge tests: 87 passed；语法和 diff 检查通过。
+- 内容证据：816/817 解码摘要一致。
+- 旧镜像：`cloud-mail-bridge:e373e3d`。
+- 新镜像：`cloud-mail-bridge:duplicate-20261014`。
+- 新镜像摘要：`sha256:964fc135ab236db54564e2e070130b0705e1a21466faa02e17408334f80c087d`。
+- 新版 ready 返回 200；Stalwart 和 Tunnel 未重建。
+- 仅向入站队列重放 817 的六字段消息。
+- Bridge 返回已有 INBOX 副本 UID 143；账本进入 DONE。
+- Worker 于北京时间 12:23:02 将 817 更新为 SYNCED。
+- 告警 SQL 返回空集；未直接修改 D1 同步状态。
+- 原始 MIME 保留在 R2；未清空 Queue 或 DLQ。
+- 生产 Compose 镜像及构建目录指向本次 release。
+- 旧 Compose 留在 release 的 `docker-compose.before.yml`。
+
+Rollback:
+
+```bash
+docker compose -f /opt/cloud-mail-bridge/releases/20261014-duplicate/docker-compose.before.yml up -d --no-deps --no-build mail-bridge
+```
