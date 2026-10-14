@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: 入站 SMTP 测试替身、操作账本和 IMAP 核验回调。
+ * [OUTPUT]: 验证投递幂等和不确定结果优先核验。
+ * [POS]: Bridge 入站状态机的安全回归测试。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
 import { describe, expect, it, vi } from 'vitest';
 import { OperationLedger } from '../src/security/idempotency-store.js';
 import { InboundClient } from '../src/stalwart/inbound-client.js';
@@ -78,5 +84,29 @@ describe('Stalwart inbound idempotency', () => {
 		await expect(client.deliver(input)).rejects.toThrow('rejected');
 		await expect(client.deliver(input)).resolves.toMatchObject({ duplicate: false, messageId: 'smtp-2' });
 		expect(transporter.sendMail).toHaveBeenCalledTimes(2);
+	});
+
+	it('keeps accepted-but-unconfirmed delivery uncertain and never sends SMTP twice', async () => {
+		const transporter = { sendMail: vi.fn().mockResolvedValue({ messageId: 'accepted' }) };
+		const ledger = new OperationLedger();
+		const postDeliver = vi.fn().mockResolvedValue({ found: false });
+		const reconcile = vi.fn().mockResolvedValue({ found: false });
+		const client = new InboundClient({ transporter, ledger, postDeliver, reconcile });
+		await expect(client.deliver(input)).rejects.toMatchObject({ code: 'INBOUND_PLACEMENT_PENDING' });
+		await expect(client.deliver(input)).rejects.toMatchObject({ code: 'DELIVERY_UNCERTAIN' });
+		expect(transporter.sendMail).toHaveBeenCalledOnce();
+		expect(reconcile).toHaveBeenCalledWith(expect.objectContaining({ rawMime: input.rawMime }));
+	});
+
+	it('preserves uncertainty when IMAP fails after SMTP acceptance', async () => {
+		const transporter = { sendMail: vi.fn().mockResolvedValue({ messageId: 'accepted' }) };
+		const ledger = new OperationLedger();
+		const postDeliver = vi.fn().mockRejectedValue(new Error('IMAP unavailable'));
+		const reconcile = vi.fn().mockResolvedValue({ found: true, uid: 143 });
+		const client = new InboundClient({ transporter, ledger, postDeliver, reconcile });
+		await expect(client.deliver(input)).rejects.toThrow('IMAP unavailable');
+		expect(ledger.get(input.idempotencyKey).status).toBe('UNCERTAIN');
+		await expect(client.deliver(input)).resolves.toMatchObject({ duplicate: true, uid: 143 });
+		expect(transporter.sendMail).toHaveBeenCalledOnce();
 	});
 });

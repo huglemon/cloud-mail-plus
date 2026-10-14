@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: SMTP transporter 投递 MIME；操作账本保留投递结果。
+ * [OUTPUT]: InboundClient 投递或核验已有副本，不盲目重发不确定结果。
+ * [POS]: Bridge 入站流程；IMAP 核验由 server 注入。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
 import { createHash } from 'node:crypto';
 import { addIdempotencyHeader, isAmbiguousSocketError } from './mail-marker.js';
 
@@ -33,7 +39,7 @@ export class InboundClient {
 		if (!state.fresh) {
 			if (state.status === 'DONE') return { duplicate: true, ...state.result };
 			if (state.status === 'UNCERTAIN' && this.reconcile) {
-				const reconciled = await this.reconcile({ recipient, idempotencyKey, fingerprint });
+				const reconciled = await this.reconcile({ recipient, idempotencyKey, fingerprint, rawMime: raw });
 				if (reconciled === true || reconciled?.found) {
 					const result = reconciled === true ? {} : reconciled;
 					this.ledger.markDone(idempotencyKey, result);
@@ -45,23 +51,24 @@ export class InboundClient {
 			throw error;
 		}
 
+		let accepted = false;
 		try {
 			const info = await this.transporter.sendMail({
 				envelope,
 				raw: addIdempotencyHeader(raw, idempotencyKey),
 			});
-			const placement = await this.postDeliver?.({ recipient, idempotencyKey, fingerprint });
+			accepted = true;
+			const placement = await this.postDeliver?.({ recipient, idempotencyKey, fingerprint, rawMime: raw });
 			if (placement && placement.found === false) {
 				const error = new Error('Inbound message was accepted but could not be placed in INBOX');
 				error.code = 'INBOUND_PLACEMENT_PENDING';
-				this.ledger.markUncertain(idempotencyKey);
 				throw error;
 			}
 			const result = { messageId: info?.messageId ?? null, accepted: info?.accepted ?? [] };
 			this.ledger.markDone(idempotencyKey, result);
 			return { duplicate: false, ...result };
 		} catch (error) {
-			if (isAmbiguousSocketError(error)) this.ledger.markUncertain(idempotencyKey);
+			if (accepted || isAmbiguousSocketError(error)) this.ledger.markUncertain(idempotencyKey);
 			else this.ledger.releaseForRetry(idempotencyKey);
 			throw error;
 		}

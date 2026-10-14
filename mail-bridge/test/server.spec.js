@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: 依赖 Vitest、HMAC 签名工具和 Bridge 服务工厂。
+ * [OUTPUT]: 验证 HTTP 认证、幂等响应和安全错误契约。
+ * [POS]: Bridge HTTP 边界测试；注入模拟客户端，隔离外部服务。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
 import { describe, expect, it, vi } from 'vitest';
 import { createHmacSignature, sha256Body } from '../src/security/hmac.js';
 import { createServer } from '../src/server.js';
@@ -17,6 +23,7 @@ function authHeaders({ method, path, body, nonce = 'nonce-1' }) {
 }
 
 function fixture() {
+	const inboundClient = { deliver: vi.fn() };
 	const principalClient = {
 		ready: vi.fn(),
 		listDomainPrincipals: vi.fn().mockResolvedValue([]),
@@ -28,16 +35,82 @@ function fixture() {
 	};
 	return {
 		principalClient,
+		inboundClient,
 		app: createServer({
 			config: { hmacSecret: secret, requestTimeoutMs: 5_000 },
 			principalClient,
-			inboundClient: { deliver: vi.fn() },
+			inboundClient,
 			sentClient: { append: vi.fn() },
 		}),
 	};
 }
 
 describe('Mail Bridge HTTP server', () => {
+	it.each([
+		['INBOUND_PLACEMENT_PENDING', undefined, 500],
+		['INBOUND_PLACEMENT_PENDING', 503, 503],
+		['DELIVERY_UNCERTAIN', undefined, 500],
+		['DELIVERY_UNCERTAIN', 503, 503],
+		['DELIVERY_IN_PROGRESS', undefined, 500],
+		['DELIVERY_IN_PROGRESS', 503, 503],
+	])('preserves safe inbound code %s with status %s', async (code, statusCode, expectedStatus) => {
+		const { app, inboundClient } = fixture();
+		inboundClient.deliver.mockRejectedValueOnce(Object.assign(
+			new Error('private upstream details'), { code, statusCode },
+		));
+		const path = '/v1/inbound';
+		const body = Buffer.from('Subject: Test\r\n\r\nTest mail');
+		try {
+			const response = await app.inject({
+				method: 'POST', url: path,
+				headers: {
+					'content-type': 'message/rfc822',
+					'x-idempotency-key': 'inbound-safe-error',
+					'x-envelope-recipient': 'owner@example.com',
+					...authHeaders({ method: 'POST', path, body }),
+				},
+				payload: body,
+			});
+
+			expect(inboundClient.deliver).toHaveBeenCalledOnce();
+			expect(response.statusCode).toBe(expectedStatus);
+			expect(response.json()).toEqual({ error: code, requestId: expect.any(String) });
+		} finally {
+			await app.close();
+		}
+	});
+
+	it.each([
+		[undefined, undefined, 500],
+		['PRIVATE_UPSTREAM_FAILURE', undefined, 500],
+		['PRIVATE_UPSTREAM_FAILURE', 503, 503],
+	])('redacts unknown internal code %s with status %s', async (code, statusCode, expectedStatus) => {
+		const { app, inboundClient } = fixture();
+		inboundClient.deliver.mockRejectedValueOnce(Object.assign(
+			new Error('private upstream details'), { code, statusCode, password: 'must-not-leak' },
+		));
+		const path = '/v1/inbound';
+		const body = Buffer.from('Subject: Test\r\n\r\nTest mail');
+		try {
+			const response = await app.inject({
+				method: 'POST', url: path,
+				headers: {
+					'content-type': 'message/rfc822',
+					'x-idempotency-key': 'inbound-internal-error',
+					'x-envelope-recipient': 'owner@example.com',
+					...authHeaders({ method: 'POST', path, body }),
+				},
+				payload: body,
+			});
+
+			expect(inboundClient.deliver).toHaveBeenCalledOnce();
+			expect(response.statusCode).toBe(expectedStatus);
+			expect(response.json()).toEqual({ error: 'INTERNAL_ERROR', requestId: expect.any(String) });
+		} finally {
+			await app.close();
+		}
+	});
+
 	it('exposes unauthenticated liveness and dependency-aware readiness', async () => {
 		const { app, principalClient } = fixture();
 		await expect(app.inject({ method: 'GET', url: '/health/live' }))

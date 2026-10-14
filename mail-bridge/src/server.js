@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: 依赖 Fastify、HMAC 验证、操作账本和 Stalwart 客户端。
+ * [OUTPUT]: 导出 Bridge 服务工厂、启动入口和认证头约定。
+ * [POS]: Bridge HTTP 边界；验证请求并仅公开白名单内的服务端错误码。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
 import { pathToFileURL } from 'node:url';
 import Fastify from 'fastify';
 import nodemailer from 'nodemailer';
@@ -226,8 +232,13 @@ export function createServer({
 	app.setErrorHandler((error, request, reply) => {
 		request.log.warn({ err: { name: error.name, code: error.code } }, 'Bridge request rejected');
 		const statusCode = Number(error.statusCode) || 500;
+		const safeServerError = [
+			'INBOUND_PLACEMENT_PENDING',
+			'DELIVERY_UNCERTAIN',
+			'DELIVERY_IN_PROGRESS',
+		].includes(error.code);
 		reply.code(statusCode).send({
-			error: statusCode >= 500 ? 'INTERNAL_ERROR' : (error.code || 'BAD_REQUEST'),
+			error: statusCode >= 500 && !safeServerError ? 'INTERNAL_ERROR' : (error.code || 'BAD_REQUEST'),
 			requestId: request.id,
 		});
 	});
@@ -260,13 +271,15 @@ export function createDefaultServer(env = process.env) {
 		password: config.stalwartImapPassword,
 		ledger: new FileOperationLedger({ path: `${config.bridgeStateDir}/sent-ledger.json` }),
 	});
-	inboundClient.reconcile = ({ recipient, idempotencyKey }) => sentClient.ensureInInbox({
+	inboundClient.reconcile = ({ recipient, idempotencyKey, rawMime }) => sentClient.ensureInInbox({
 		account: recipient,
 		idempotencyKey,
+		rawMime,
 	});
-	inboundClient.postDeliver = ({ recipient, idempotencyKey }) => sentClient.ensureInInbox({
+	inboundClient.postDeliver = ({ recipient, idempotencyKey, rawMime }) => sentClient.ensureInInbox({
 		account: recipient,
 		idempotencyKey,
+		rawMime,
 	});
 	const principalLedger = new FileOperationLedger({
 		path: `${config.bridgeStateDir}/principal-ledger.json`,

@@ -21,3 +21,19 @@ pnpm run check
 
 Do not deploy until `charcoalgo.com` exists as an enabled Stalwart Domain and
 the dedicated API key plus IMAP impersonation account pass the canary checks.
+
+## Inbound duplicate reconciliation
+
+Inbound delivery first searches its `X-Cloud-Mail-Idempotency` marker. Stalwart
+may suppress a later SMTP delivery with the same Message-ID, retaining only the
+first marker. In that case, the Bridge compares decoded sender/recipient fields,
+Message-ID, threading fields, subject, date, text, HTML and every attachment's
+metadata and SHA-256 inside the target mailbox. Transport headers are excluded.
+A matching Message-ID alone never establishes success. Candidate reads are
+bounded at the server to the latest 50 messages per mailbox. Embedded RFC 822
+messages remain complete attachments, preserving their inner headers and names.
+
+Once SMTP accepts MIME, placement errors retain `UNCERTAIN`. A retry reconciles
+before sending SMTP again. A matching Junk copy is moved to INBOX; a missing or
+different copy remains an error. HTTP 5xx preserves only the safe inbound
+business codes; arbitrary internal errors remain redacted.

@@ -1,11 +1,23 @@
+/**
+ * [INPUT]: ImapFlow 读写邮箱；操作账本和 MIME 内容摘要校验副本。
+ * [OUTPUT]: SentClient 归档已发送邮件并核验入站收件箱副本。
+ * [POS]: Bridge 的 IMAP 适配器；入站核验限制在目标账号内。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
 import { createHash } from 'node:crypto';
 import { ImapFlow } from 'imapflow';
+import { inboundContentIdentity } from './inbound-content.js';
 import {
 	addIdempotencyHeader, IDEMPOTENCY_HEADER, isAmbiguousSocketError, markerForKey,
 } from './mail-marker.js';
 
 function appendFingerprint(rawMime, account) {
 	return createHash('sha256').update(rawMime).update('\0').update(account).digest('hex');
+}
+
+function recentSequence(client) {
+	const count = Number(client.mailbox?.exists || 0);
+	return count > 0 ? `${Math.max(1, count - 49)}:${count}` : null;
 }
 
 async function searchMarker(client, marker) {
@@ -15,12 +27,33 @@ async function searchMarker(client, marker) {
 
 	// Stalwart may not index custom headers immediately. Scan only recent headers
 	// so reconciliation remains bounded without trusting the spam folder state.
-	const allUids = await client.search({ all: true }, { uid: true });
-	const recentUids = allUids.slice(-50);
+	const seq = recentSequence(client);
+	if (!seq) return [];
+	const recentUids = await client.search({ seq }, { uid: true });
 	const matches = [];
 	for await (const message of client.fetch(recentUids, { source: true }, { uid: true })) {
 		const source = message.source?.toString('utf8') ?? '';
 		if (new RegExp(`^${IDEMPOTENCY_HEADER}:\\s*${marker}\\s*$`, 'im').test(source)) {
+			matches.push(message.uid);
+		}
+	}
+	return matches;
+}
+
+/** 标记被服务端去重丢弃时，只凭完整内容一致确认已有副本。 */
+async function searchEquivalent(client, expected) {
+	if (!expected) return [];
+	const seq = recentSequence(client);
+	if (!seq) return [];
+	const indexed = await client.search({ seq, header: { 'Message-ID': expected.messageId } }, { uid: true });
+	const recent = await client.search({ seq }, { uid: true });
+	const candidates = [...new Set([...indexed.slice(-50), ...recent])];
+	if (!candidates.length) return [];
+	const matches = [];
+	for await (const message of client.fetch(candidates, { source: true }, { uid: true })) {
+		if (!message.source) continue;
+		const identity = await inboundContentIdentity(message.source).catch(() => null);
+		if (identity?.messageId === expected.messageId && identity.digest === expected.digest) {
 			matches.push(message.uid);
 		}
 	}
@@ -135,7 +168,8 @@ export class SentClient {
 		}
 	}
 
-	async ensureInInbox({ account, idempotencyKey, attempts = 5, delayMs = 300 }) {
+	async ensureInInbox({ account, idempotencyKey, rawMime = null, attempts = 5, delayMs = 300 }) {
+		const expected = rawMime ? await inboundContentIdentity(rawMime) : null;
 		const client = this.clientFactory({
 			...this.connection,
 			auth: { user: `${account}%${this.impersonator}`, pass: this.password },
@@ -152,7 +186,8 @@ export class SentClient {
 			for (let attempt = 0; attempt < attempts; attempt += 1) {
 				lock = await client.getMailboxLock(inboxPath);
 				try {
-					const inboxUids = await searchMarker(client, marker);
+					let inboxUids = await searchMarker(client, marker);
+					if (!inboxUids.length) inboxUids = await searchEquivalent(client, expected);
 					if (inboxUids.length > 0) {
 						return { found: true, uid: inboxUids.at(-1), mailbox: inboxPath, moved: false };
 					}
@@ -163,7 +198,8 @@ export class SentClient {
 
 				lock = await client.getMailboxLock(junkPath);
 				try {
-					const junkUids = await searchMarker(client, marker);
+					let junkUids = await searchMarker(client, marker);
+					if (!junkUids.length) junkUids = await searchEquivalent(client, expected);
 					if (junkUids.length > 0) {
 						const uid = junkUids.at(-1);
 						await client.messageMove(uid, inboxPath, { uid: true });

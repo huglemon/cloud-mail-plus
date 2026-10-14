@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: IMAP 测试替身、入站 MIME 和操作账本。
+ * [OUTPUT]: 验证归档、垃圾箱移入与重复副本内容核验。
+ * [POS]: Stalwart IMAP 适配器的安全回归测试。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
 import { describe, expect, it, vi } from 'vitest';
 import { OperationLedger } from '../src/security/idempotency-store.js';
 import { SentClient } from '../src/stalwart/sent-client.js';
@@ -69,6 +75,7 @@ describe('Stalwart Sent append', () => {
 
 	it('moves a marked Cloud Mail delivery from Junk to INBOX', async () => {
 		const fake = {
+			mailbox: { exists: 100 },
 			connect: vi.fn(),
 			list: vi.fn().mockResolvedValue([
 				{ path: 'INBOX', specialUse: '\\Inbox' },
@@ -91,5 +98,43 @@ describe('Stalwart Sent append', () => {
 		await expect(client.ensureInInbox({ account: 'owner@charcoalgo.com', idempotencyKey: 'inbound:1' }))
 			.resolves.toMatchObject({ found: true, uid: 88, mailbox: 'INBOX', moved: true });
 		expect(fake.messageMove).toHaveBeenCalledWith(88, 'INBOX', { uid: true });
+	});
+
+	it.each([
+		['same decoded content', 'hello', true],
+		['same Message-ID with different body', 'changed', false],
+	])('reconciles %s without trusting Message-ID alone', async (_label, storedBody, expectedFound) => {
+		const raw = (body, received) => Buffer.from([
+			`Received: ${received}`, 'From: sender@example.com', 'To: owner@charcoalgo.com',
+			'Message-ID: <duplicate@example.com>', 'Subject: test', '', body,
+		].join('\r\n'));
+		let mailbox;
+		const fake = {
+			mailbox: { exists: 100000 },
+			connect: vi.fn(),
+			list: vi.fn().mockResolvedValue([
+				{ path: 'INBOX', specialUse: '\\Inbox' }, { path: 'Junk', specialUse: '\\Junk' },
+			]),
+			getMailboxLock: vi.fn(async (path) => { mailbox = path; return { release: vi.fn() }; }),
+			search: vi.fn(async (criteria) => (
+				mailbox === 'INBOX' && !criteria.header?.['X-Cloud-Mail-Idempotency'] ? [143] : []
+			)),
+			fetch: vi.fn(async function* (uids) {
+				if (uids.length) yield { uid: 143, source: raw(storedBody, 'old-route') };
+			}),
+			messageMove: vi.fn(), logout: vi.fn(),
+		};
+		const client = new SentClient({
+			host: 'stalwart', impersonator: 'bridge@example.com', password: 'secret',
+			ledger: new OperationLedger(), clientFactory: () => fake,
+		});
+		await expect(client.ensureInInbox({
+			account: 'owner@charcoalgo.com', idempotencyKey: 'inbound:new-copy',
+			rawMime: raw('hello', 'new-route'), attempts: 1, delayMs: 0,
+		})).resolves.toMatchObject({ found: expectedFound });
+		expect(fake.messageMove).not.toHaveBeenCalled();
+		expect(fake.search.mock.calls.every(([query]) => !query.all)).toBe(true);
+		expect(fake.search.mock.calls.filter(([query]) => query.seq)
+			.every(([query]) => query.seq === '99951:100000')).toBe(true);
 	});
 });
