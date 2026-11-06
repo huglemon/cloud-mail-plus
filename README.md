@@ -154,6 +154,19 @@ Worker 内置 cron 定时任务，每天自动导出 D1 全量数据为 SQL 并 
 
 ## 部署
 
+### 已有生产 Worker：从 `main` 手动发布
+
+`mail.inwindoverseas.com` 的发布来源是本地 `main`。合并代码不等于发布；仓库的 GitHub Actions 在普通推送时只做验证。
+
+获得生产发布批准后，先确认 `git branch --show-current` 输出 `main`，并确认 `git status --short` 无输出。记录 `git rev-parse HEAD`，再执行：
+
+```bash
+cd mail-worker
+pnpm exec wrangler deploy --config wrangler.production.toml
+```
+
+记录 Wrangler 返回的版本 ID，并与 Git 提交对应。此命令只发布 Worker 和前端，不更新 VPS 上的 `mail-bridge`。已有生产环境不要运行下面的一键初始化流程。
+
 ### 前置条件
 
 - [Cloudflare](https://dash.cloudflare.com) 账号
