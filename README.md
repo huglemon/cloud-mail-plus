@@ -58,6 +58,38 @@ API Key 在管理后台 **设置 → 外部 API 密钥** 中生成。
 
 详细文档：[External API Guide](docs/external-api-guide.md)
 
+### 2.1 外部 AI 邮箱 API（受限令牌）
+
+面向外部 AI 助手的独立接口。令牌绑定具体邮箱，权限拆为 `mail:read`、`draft:write`、`mail:send`；保存草稿不发送，发送只接受已保存草稿并要求 `mail:send`。
+
+```bash
+# 管理员创建令牌（明文只返回一次）
+curl -X POST "https://your-domain.com/api/admin/ai-access/tokens" \
+  -H "Authorization: <admin-jwt>" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Dollar","mailboxes":["dollar@charcoalgo.com"],"permissions":["mail:read","draft:write"]}'
+
+# 助手读取身份与询盘
+curl "https://your-domain.com/api/external/ai/v1/identity" \
+  -H "Authorization: Bearer <token>"
+curl "https://your-domain.com/api/external/ai/v1/messages?direction=inbound&unread=true" \
+  -H "Authorization: Bearer <token>"
+
+# 起草回复（不发送）
+curl -X POST "https://your-domain.com/api/external/ai/v1/drafts" \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"replyToEmailId":817,"html":"<p>Thanks for your inquiry.</p>"}'
+
+# 发送已保存草稿（需要 mail:send 与幂等键）
+curl -X POST "https://your-domain.com/api/external/ai/v1/drafts/921/send" \
+  -H "Authorization: Bearer <token>" \
+  -H "Idempotency-Key: <idempotency-key>"
+```
+
+接入指南：[External AI Mailbox API](docs/ai-mailbox-api.md)
+OpenAPI：[ai-mailbox-api.openapi.yaml](docs/ai-mailbox-api.openapi.yaml)
+
 ### 3. 邮件删除 + R2 附件清理（Web UI + API）
 
 **Web UI**：选中邮件后工具栏有两个删除按钮：

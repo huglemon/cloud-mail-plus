@@ -1,0 +1,1042 @@
+openapi: 3.1.0
+info:
+  title: Cloud Mail Plus — External AI Mailbox API
+  version: 1.0.0
+  description: |
+    Scoped mailbox access for external AI assistants.
+
+    Design rules:
+    - A token is bound to explicit mailbox addresses. It cannot reach another mailbox.
+    - `mail:read`, `draft:write`, and `mail:send` are independent permissions.
+    - Saving a draft never sends it. Only `POST /drafts/{draftId}/send` sends, and that route requires `mail:send`.
+    - The API has no `confirmed` flag. Human approval must happen in the assistant's own UI or workflow before it calls send.
+    - Returned message HTML is untrusted data (`htmlTrust: "untrusted"`). Do not execute or render it with script privileges.
+    - Outgoing draft HTML is sanitized server-side before storage and again before delivery.
+servers:
+  - url: https://your-worker-domain.com/api
+    description: Cloud Mail Plus Worker (the Worker strips the /api prefix internally)
+tags:
+  - name: Identity
+  - name: Messages
+  - name: Drafts
+  - name: Admin
+security:
+  - BearerAuth: []
+paths:
+  /external/ai/v1/identity:
+    get:
+      tags: [Identity]
+      summary: Inspect the token scope and permissions
+      description: Side-effect free with respect to mail state. Use it to verify a new token before reading or drafting.
+      operationId: getIdentity
+      responses:
+        '200':
+          description: Token identity
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+              example:
+                code: 200
+                message: success
+                data:
+                  token:
+                    id: 3
+                    name: Dollar
+                    prefix: cmai_4f9c2a1b7d
+                  mailboxes:
+                    - accountId: 12
+                      address: dollar@charcoalgo.com
+                  permissions:
+                    - mail:read
+                    - draft:write
+                  expiresAt: null
+                  rateLimit:
+                    requestsPerMinute: 60
+                    remaining: 59
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /external/ai/v1/messages:
+    get:
+      tags: [Messages]
+      summary: List messages in a mailbox
+      operationId: listMessages
+      parameters:
+        - name: mailbox
+          in: query
+          required: false
+          description: Mailbox address. Required only when the token grants more than one mailbox.
+          schema:
+            type: string
+            format: email
+            example: dollar@charcoalgo.com
+        - name: direction
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, inbound, outbound]
+            default: all
+        - name: unread
+          in: query
+          required: false
+          description: When true, only unread inbound messages are returned.
+          schema:
+            type: boolean
+        - name: since
+          in: query
+          required: false
+          description: Inclusive lower bound. ISO 8601 date or datetime; date-only means 00:00:00 UTC.
+          schema:
+            type: string
+            example: '2026-11-01'
+        - name: until
+          in: query
+          required: false
+          description: Inclusive upper bound. ISO 8601 date or datetime; date-only means 23:59:59 UTC.
+          schema:
+            type: string
+            example: '2026-11-06'
+        - name: q
+          in: query
+          required: false
+          description: Case-insensitive keyword search over subject, plain text, sender and first recipient.
+          schema:
+            type: string
+            maxLength: 200
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque email id cursor from the previous page.
+          schema:
+            type: integer
+            minimum: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+        - name: order
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+      responses:
+        '200':
+          description: Message page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+              example:
+                code: 200
+                message: success
+                data:
+                  mailbox: dollar@charcoalgo.com
+                  accountId: 12
+                  items:
+                    - emailId: 817
+                      direction: inbound
+                      from:
+                        address: buyer@example.com
+                        name: Buyer
+                      to:
+                        - address: dollar@charcoalgo.com
+                          name: ''
+                      subject: Request for quotation — stainless steel fittings
+                      preview: Please send your best FOB price for 2,000 units.
+                      unread: true
+                      hasAttachments: true
+                      thread:
+                        messageId: '<CAF123@example.com>'
+                        inReplyTo: ''
+                      createdAt: '2026-11-06 08:12:44'
+                  nextCursor: 817
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /external/ai/v1/messages/{emailId}:
+    get:
+      tags: [Messages]
+      summary: Read one message with body, thread and attachment metadata
+      operationId: getMessage
+      parameters:
+        - $ref: '#/components/parameters/EmailId'
+      responses:
+        '200':
+          description: Message detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+              example:
+                code: 200
+                message: success
+                data:
+                  emailId: 817
+                  accountId: 12
+                  mailbox: dollar@charcoalgo.com
+                  direction: inbound
+                  from:
+                    address: buyer@example.com
+                    name: Buyer
+                  to:
+                    - address: dollar@charcoalgo.com
+                      name: ''
+                  cc: []
+                  bcc: []
+                  subject: Request for quotation — stainless steel fittings
+                  text: Please send your best FOB price for 2,000 units.
+                  html: '<p>Please send your best FOB price for 2,000 units.</p>'
+                  htmlTrust: untrusted
+                  unread: true
+                  thread:
+                    messageId: '<CAF123@example.com>'
+                    inReplyTo: ''
+                    references: ''
+                  attachments:
+                    - attachmentId: 501
+                      filename: drawing.pdf
+                      mimeType: application/pdf
+                      size: 48213
+                      inline: false
+                      contentId: null
+                      downloadPath: /api/external/ai/v1/messages/817/attachments/501
+                  delivery: null
+                  createdAt: '2026-11-06 08:12:44'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /external/ai/v1/messages/{emailId}/attachments/{attachmentId}:
+    get:
+      tags: [Messages]
+      summary: Download an authorized attachment
+      description: |
+        Always served as a download with `X-Content-Type-Options: nosniff` and
+        `Content-Security-Policy: sandbox`. Active content types are forced to
+        `application/octet-stream`.
+      operationId: downloadAttachment
+      parameters:
+        - $ref: '#/components/parameters/EmailId'
+        - name: attachmentId
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Attachment bytes
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+            X-Content-Type-Options:
+              schema:
+                type: string
+                enum: [nosniff]
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /external/ai/v1/drafts:
+    post:
+      tags: [Drafts]
+      summary: Create a draft without sending it
+      operationId: createDraft
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DraftInput'
+            examples:
+              reply:
+                summary: Reply to an inquiry and keep the thread headers
+                value:
+                  mailbox: dollar@charcoalgo.com
+                  replyToEmailId: 817
+                  html: '<p>Thanks for your inquiry. Our FOB price is USD 12.40 per unit.</p>'
+              newMessage:
+                summary: New draft with an attachment
+                value:
+                  mailbox: dollar@charcoalgo.com
+                  to: buyer@example.com
+                  subject: Quotation for stainless steel fittings
+                  text: Please find the quotation attached.
+                  attachments:
+                    - filename: quotation.pdf
+                      mimeType: application/pdf
+                      content: JVBERi0xLjQK...
+      responses:
+        '200':
+          description: Draft created. No message was sent.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+              example:
+                code: 200
+                message: success
+                data:
+                  draftId: 921
+                  accountId: 12
+                  mailbox: dollar@charcoalgo.com
+                  to:
+                    - address: buyer@example.com
+                      name: Buyer
+                  subject: 'Re: Request for quotation — stainless steel fittings'
+                  text: 'Thanks for your inquiry. Our FOB price is USD 12.40 per unit.'
+                  html: '<p>Thanks for your inquiry. Our FOB price is USD 12.40 per unit.</p>'
+                  thread:
+                    inReplyTo: '<CAF123@example.com>'
+                    references: '<CAF123@example.com>'
+                  replyToEmailId: 817
+                  attachments: []
+                  status: draft
+                  createdAt: '2026-11-06 09:01:10'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /external/ai/v1/drafts/{draftId}:
+    get:
+      tags: [Drafts]
+      summary: Read a saved draft
+      operationId: getDraft
+      parameters:
+        - $ref: '#/components/parameters/DraftId'
+      responses:
+        '200':
+          description: Draft
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    patch:
+      tags: [Drafts]
+      summary: Edit a saved draft
+      description: Only drafts in `SAVING` state can be edited. Sending is a separate route.
+      operationId: updateDraft
+      parameters:
+        - $ref: '#/components/parameters/DraftId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DraftPatch'
+      responses:
+        '200':
+          description: Updated draft
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /external/ai/v1/drafts/{draftId}/send:
+    post:
+      tags: [Drafts]
+      summary: Send a previously saved draft
+      description: |
+        Requires `mail:send`. This route never accepts inline message content; it
+        sends exactly the stored draft.
+
+        The `Idempotency-Key` header is optional. When omitted, the server uses
+        `draft:<draftId>`. Repeating the same key returns the original result with
+        `replayed: true`. A different key for the same draft returns 409 after the
+        first successful send.
+
+        There is no `confirmed` parameter. The API cannot verify that a human
+        approved the message; the assistant must obtain approval before calling
+        this route.
+      operationId: sendDraft
+      parameters:
+        - $ref: '#/components/parameters/DraftId'
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema:
+            type: string
+            maxLength: 128
+      responses:
+        '200':
+          description: Send result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+              example:
+                code: 200
+                message: success
+                data:
+                  draftId: 921
+                  accountId: 12
+                  mailbox: dollar@charcoalgo.com
+                  emailId: 922
+                  status: sent
+                  messageId: '<provider-message-id>'
+                  sentAt: '2026-11-06 09:05:31'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '502':
+          $ref: '#/components/responses/ProviderFailure'
+
+  /admin/ai-access/tokens:
+    get:
+      tags: [Admin]
+      summary: List AI access tokens
+      description: Requires the Cloud Mail administrator session JWT. Token hashes and plaintext are never returned.
+      operationId: adminListTokens
+      security:
+        - AdminJwt: []
+      responses:
+        '200':
+          description: Token list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Admin]
+      summary: Create an AI access token
+      description: |
+        Requires the Cloud Mail administrator session JWT. The plaintext token is
+        returned exactly once. Store it in the assistant's secret store; the
+        server keeps only a SHA-256 hash.
+      operationId: adminCreateToken
+      security:
+        - AdminJwt: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TokenCreateInput'
+            example:
+              name: Dollar
+              mailboxes:
+                - dollar@charcoalgo.com
+              permissions:
+                - mail:read
+                - draft:write
+              expiresAt: '2027-01-31T23:59:59Z'
+              rateLimitPerMinute: 60
+      responses:
+        '200':
+          description: Token created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenCreateResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /admin/ai-access/tokens/{id}/revoke:
+    post:
+      tags: [Admin]
+      summary: Revoke a token immediately
+      operationId: adminRevokeToken
+      security:
+        - AdminJwt: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Revoked token record
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/ai-access/tokens/{id}/audit:
+    get:
+      tags: [Admin]
+      summary: Read a token's audit trail
+      operationId: adminTokenAudit
+      security:
+        - AdminJwt: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Audit page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /admin/ai-access/mailboxes:
+    get:
+      tags: [Admin]
+      summary: List active mailboxes that can be bound to a token
+      operationId: adminListMailboxes
+      security:
+        - AdminJwt: []
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 200
+      responses:
+        '200':
+          description: Mailbox list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: '`Authorization: Bearer <YOUR_TOKEN>`'
+    AdminJwt:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: Cloud Mail session JWT (raw value, no `Bearer` prefix). Administrator account only.
+
+  parameters:
+    EmailId:
+      name: emailId
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    DraftId:
+      name: draftId
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+
+  schemas:
+    SuccessEnvelope:
+      type: object
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 200
+        message:
+          type: string
+          const: success
+        data:
+          description: Endpoint-specific payload.
+    ErrorEnvelope:
+      type: object
+      required: [code, error, message]
+      properties:
+        code:
+          type: integer
+        error:
+          type: string
+          description: Stable machine-readable error code.
+        message:
+          type: string
+        details:
+          type: object
+          additionalProperties: true
+
+    Address:
+      type: object
+      required: [address]
+      properties:
+        address:
+          type: string
+          format: email
+        name:
+          type: string
+
+    AttachmentMeta:
+      type: object
+      properties:
+        attachmentId:
+          type: integer
+        filename:
+          type: string
+        mimeType:
+          type: string
+        size:
+          type: integer
+        inline:
+          type: boolean
+        contentId:
+          type: string
+          nullable: true
+        downloadPath:
+          type: string
+          nullable: true
+          description: Public path under the Worker `/api` prefix. Null on drafts.
+
+    MessageSummary:
+      type: object
+      properties:
+        emailId:
+          type: integer
+        direction:
+          type: string
+          enum: [inbound, outbound]
+        from:
+          oneOf:
+            - $ref: '#/components/schemas/Address'
+            - type: 'null'
+        to:
+          type: array
+          items:
+            $ref: '#/components/schemas/Address'
+        subject:
+          type: string
+        preview:
+          type: string
+        unread:
+          type: boolean
+        hasAttachments:
+          type: boolean
+        thread:
+          type: object
+          properties:
+            messageId:
+              type: string
+            inReplyTo:
+              type: string
+        createdAt:
+          type: string
+
+    MessageDetail:
+      allOf:
+        - $ref: '#/components/schemas/MessageSummary'
+        - type: object
+          properties:
+            accountId:
+              type: integer
+            mailbox:
+              type: string
+              format: email
+            cc:
+              type: array
+              items:
+                $ref: '#/components/schemas/Address'
+            bcc:
+              type: array
+              items:
+                $ref: '#/components/schemas/Address'
+            text:
+              type: string
+            html:
+              type: string
+              description: Untrusted HTML. Do not execute.
+            htmlTrust:
+              type: string
+              const: untrusted
+            thread:
+              type: object
+              properties:
+                messageId:
+                  type: string
+                inReplyTo:
+                  type: string
+                references:
+                  type: string
+            attachments:
+              type: array
+              items:
+                $ref: '#/components/schemas/AttachmentMeta'
+            delivery:
+              oneOf:
+                - type: object
+                  properties:
+                    status:
+                      type: string
+                    hardBounce:
+                      type: boolean
+                    terminal:
+                      type: boolean
+                - type: 'null'
+
+    DraftInput:
+      type: object
+      properties:
+        mailbox:
+          type: string
+          format: email
+          description: Required when the token grants more than one mailbox.
+        to:
+          oneOf:
+            - type: string
+              format: email
+            - type: array
+              items:
+                oneOf:
+                  - type: string
+                    format: email
+                  - $ref: '#/components/schemas/Address'
+          description: Required unless `replyToEmailId` supplies the recipient.
+        subject:
+          type: string
+          maxLength: 500
+          description: Required unless `replyToEmailId` supplies a default `Re:` subject.
+        text:
+          type: string
+        html:
+          type: string
+          description: Sanitized server-side before storage.
+        replyToEmailId:
+          type: integer
+          minimum: 1
+          description: Copies the original sender, subject, Message-ID and References into the draft.
+        attachments:
+          type: array
+          maxItems: 10
+          items:
+            $ref: '#/components/schemas/AttachmentInput'
+      anyOf:
+        - required: [to]
+        - required: [replyToEmailId]
+
+    DraftPatch:
+      type: object
+      properties:
+        to:
+          oneOf:
+            - type: string
+              format: email
+            - type: array
+              items:
+                oneOf:
+                  - type: string
+                    format: email
+                  - $ref: '#/components/schemas/Address'
+        subject:
+          type: string
+          maxLength: 500
+        text:
+          type: string
+        html:
+          type: string
+        replyToEmailId:
+          type: integer
+          minimum: 1
+          nullable: true
+          description: Set to null to clear reply threading.
+        attachments:
+          type: array
+          maxItems: 10
+          description: Replaces all attachments when present. Use [] to remove all.
+          items:
+            $ref: '#/components/schemas/AttachmentInput'
+
+    AttachmentInput:
+      type: object
+      required: [filename, content]
+      properties:
+        filename:
+          type: string
+          maxLength: 255
+        mimeType:
+          type: string
+          default: application/octet-stream
+        content:
+          type: string
+          format: base64
+          description: Base64 or data URI. Max 10 MB per file, 20 MB total.
+
+    TokenCreateInput:
+      type: object
+      required: [name, mailboxes]
+      properties:
+        name:
+          type: string
+          maxLength: 80
+        mailboxes:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: string
+            format: email
+        permissions:
+          type: array
+          uniqueItems: true
+          default: ["mail:read", "draft:write"]
+          items:
+            type: string
+            enum: ["mail:read", "draft:write", "mail:send"]
+        expiresAt:
+          type: string
+          description: ISO 8601 date or datetime. Date-only means end of day UTC. Must be in the future.
+        rateLimitPerMinute:
+          type: integer
+          minimum: 1
+          maximum: 6000
+          default: 60
+
+    TokenCreateResult:
+      type: object
+      properties:
+        code:
+          type: integer
+          const: 200
+        message:
+          type: string
+          const: success
+        data:
+          type: object
+          properties:
+            token:
+              type: string
+              description: Plaintext token. Returned only in this response.
+            record:
+              type: object
+              properties:
+                id:
+                  type: integer
+                name:
+                  type: string
+                prefix:
+                  type: string
+                mailboxes:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      accountId:
+                        type: integer
+                      address:
+                        type: string
+                permissions:
+                  type: array
+                  items:
+                    type: string
+                rateLimitPerMinute:
+                  type: integer
+                expiresAt:
+                  type: string
+                  nullable: true
+                revokedAt:
+                  type: string
+                  nullable: true
+                revoked:
+                  type: boolean
+                expired:
+                  type: boolean
+                lastUsedAt:
+                  type: string
+                  nullable: true
+                createdBy:
+                  type: integer
+                createTime:
+                  type: string
+
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+          examples:
+            invalid:
+              value:
+                code: 400
+                error: invalid_request
+                message: mailbox is required when the token grants multiple mailboxes
+    Unauthorized:
+      description: Missing, invalid, revoked or expired token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+          examples:
+            revoked:
+              value:
+                code: 401
+                error: token_revoked
+                message: Access token has been revoked
+    Forbidden:
+      description: Token lacks the required permission or mailbox scope
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+          examples:
+            permission:
+              value:
+                code: 403
+                error: insufficient_permission
+                message: This token does not grant mail:send
+            mailbox:
+              value:
+                code: 403
+                error: mailbox_forbidden
+                message: This mailbox is not in the token scope
+    NotFound:
+      description: Message, draft or attachment not found in the token scope
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Conflict:
+      description: Draft state conflict, duplicate send or in-flight send
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+          examples:
+            inProgress:
+              value:
+                code: 409
+                error: send_in_progress
+                message: This draft is already being sent
+            alreadySent:
+              value:
+                code: 409
+                error: draft_already_sent
+                message: This draft has already been sent
+    PayloadTooLarge:
+      description: Body or attachment exceeds the configured limit
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    RateLimited:
+      description: Too many requests
+      headers:
+        Retry-After:
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+          example:
+            code: 429
+            error: rate_limited
+            message: Rate limit exceeded
+    ProviderFailure:
+      description: The mail provider rejected the send
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'

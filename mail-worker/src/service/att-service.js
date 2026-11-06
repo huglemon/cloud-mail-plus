@@ -1,7 +1,14 @@
+/**
+ * [INPUT]: 依赖 D1 的 attachments 表、r2Service 的对象存储、s3Service 的可选 S3 后端、settingService 的存储配置。
+ * [OUTPUT]: 导出 attService：附件元数据读写、内嵌图片处理、按邮件/账号批量清理，以及二进制读取。
+ * [POS]: 邮件附件的唯一存储适配层。Webmail 下载、Agent 读取与外部 AI 下载共用 fetchBytes。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
 import orm from '../entity/orm';
 import { att } from '../entity/att';
 import { and, eq, inArray, desc } from 'drizzle-orm';
 import r2Service from './r2-service';
+import s3Service from './s3-service';
 import constant from '../const/constant';
 import fileUtils from '../utils/file-utils';
 import { attConst } from '../const/entity-const';
@@ -307,6 +314,18 @@ const attService = {
 		if (c.env.kv) {
 			const buf = await c.env.kv.get(attRow.key, 'arrayBuffer');
 			if (buf) return new Uint8Array(buf);
+		}
+		// 生产基线使用 R2；S3 是可选后端，命中不到 R2/KV 时再回退。
+		try {
+			const obj = await s3Service.getObj(c, attRow.key);
+			if (obj?.Body) {
+				const bytes = typeof obj.Body.transformToByteArray === 'function'
+					? await obj.Body.transformToByteArray()
+					: new Uint8Array(await obj.Body);
+				return new Uint8Array(bytes);
+			}
+		} catch (error) {
+			console.warn('[att] S3 fetch failed', { code: error?.code || 'UNKNOWN' });
 		}
 		return new Uint8Array();
 	}

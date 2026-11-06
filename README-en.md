@@ -52,6 +52,38 @@ Generate the API key in admin Settings > External API Key.
 
 Full documentation: [External API Guide](docs/external-api-guide.md)
 
+### 2.1 External AI Mailbox API (scoped tokens)
+
+A separate API for external AI assistants. Each token is bound to explicit mailbox addresses and carries independent `mail:read`, `draft:write`, and `mail:send` permissions. Saving a draft never sends; the send route only accepts a saved draft and requires `mail:send`.
+
+```bash
+# Admin: create a token (plaintext is returned once)
+curl -X POST "https://your-domain.com/api/admin/ai-access/tokens" \
+  -H "Authorization: <admin-jwt>" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Dollar","mailboxes":["dollar@charcoalgo.com"],"permissions":["mail:read","draft:write"]}'
+
+# Assistant: verify scope and list inbound inquiries
+curl "https://your-domain.com/api/external/ai/v1/identity" \
+  -H "Authorization: Bearer <token>"
+curl "https://your-domain.com/api/external/ai/v1/messages?direction=inbound&unread=true" \
+  -H "Authorization: Bearer <token>"
+
+# Draft a reply (does not send)
+curl -X POST "https://your-domain.com/api/external/ai/v1/drafts" \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"replyToEmailId":817,"html":"<p>Thanks for your inquiry.</p>"}'
+
+# Send the saved draft (requires mail:send and an idempotency key)
+curl -X POST "https://your-domain.com/api/external/ai/v1/drafts/921/send" \
+  -H "Authorization: Bearer <token>" \
+  -H "Idempotency-Key: <idempotency-key>"
+```
+
+Guide: [External AI Mailbox API](docs/ai-mailbox-api.md)
+OpenAPI: [ai-mailbox-api.openapi.yaml](docs/ai-mailbox-api.openapi.yaml)
+
 ### 3. Email Delete + R2 Attachment Cleanup (Web UI + API)
 
 **Web UI**: After selecting emails, the toolbar shows two delete buttons:

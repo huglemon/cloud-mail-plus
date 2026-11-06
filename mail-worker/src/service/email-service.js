@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: 依赖 email/account/att/user/role/star/setting 表、cfEmailService、Resend、attService 与 settingService。
+ * [OUTPUT]: 导出 emailService：列表、详情、收件、发送、草稿原语、批量删除与投递状态查询。
+ * [POS]: 邮件读写与投递的核心服务。Webmail、内置 Agent 与外部 AI 草稿发送共用 send；外部 AI 只能经 ai-send-service 触达。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
 import orm from '../entity/orm';
 import email from '../entity/email';
 import { attConst, emailConst, isDel, settingConst } from '../const/entity-const';
@@ -31,6 +37,10 @@ function normalizeProviderMessageId(value) {
 	return String(value || '').trim().replace(/^<|>$/g, '');
 }
 
+function sanitizeHeaderValue(value) {
+	return String(value || '').replace(/[\r\n]/g, '').trim();
+}
+
 const emailService = {
 
 	async list(c, params, userId) {
@@ -46,6 +56,11 @@ const emailService = {
 		if (size > 50) {
 			size = 50;
 		}
+
+		// 发送箱不得混入服务端草稿（status=SAVING）：内置 Agent 与外部 AI 都在此存放未发送草稿。
+		const visibleStatus = type === emailConst.type.SEND
+			? ne(email.status, emailConst.status.SAVING)
+			: undefined;
 
 		if (!emailId) {
 
@@ -84,6 +99,7 @@ const emailService = {
 					eq(email.userId, userId),
 					timeSort ? gt(email.emailId, emailId) : lt(email.emailId, emailId),
 					eq(email.type, type),
+					visibleStatus,
 					eq(email.isDel, isDel.NORMAL),
 					eq(account.isDel, isDel.NORMAL)
 				)
@@ -107,6 +123,7 @@ const emailService = {
 					allReceive ? eq(1,1) : eq(email.accountId, accountId),
 					eq(email.userId, userId),
 					eq(email.type, type),
+					visibleStatus,
 					eq(email.isDel, isDel.NORMAL),
 					eq(account.isDel, isDel.NORMAL)
 				)
@@ -117,6 +134,7 @@ const emailService = {
 				allReceive ? eq(1,1) : eq(email.accountId, accountId),
 				eq(email.userId, userId),
 				eq(email.type, type),
+				visibleStatus,
 				eq(email.isDel, isDel.NORMAL)
 			))
 			.orderBy(desc(email.emailId)).limit(1).get();
@@ -175,6 +193,8 @@ const emailService = {
 			name, //发件人名字
 			sendType, //发件类型
 			emailId, //邮件id，如果是回复邮件会带
+			inReplyTo, //回复邮件的 Message-ID（外部 API 草稿发送时使用）
+			references, //回复线程的 References（外部 API 草稿发送时使用）
 			receiveEmail, //收件人邮箱
 			text, //邮件纯文本
 			content, //邮件内容
@@ -267,9 +287,13 @@ const emailService = {
 		//如果是回复邮件
 		if (sendType === 'reply') {
 
-			emailRow = await this.selectById(c, emailId);
+			if (emailId) {
+				emailRow = await this.selectById(c, emailId);
 
-			if (!emailRow) {
+				if (!emailRow) {
+					throw new BizError(t('notExistEmailReply'));
+				}
+			} else if (!inReplyTo) {
 				throw new BizError(t('notExistEmailReply'));
 			}
 
@@ -292,9 +316,10 @@ const emailService = {
 			};
 
 			if (sendType === 'reply') {
+				const replyMessageId = sanitizeHeaderValue(emailRow.messageId || inReplyTo);
 				sendForm.headers = {
-					'in-reply-to': emailRow.messageId,
-					'references': emailRow.messageId
+					'in-reply-to': replyMessageId,
+					'references': sanitizeHeaderValue(references) || replyMessageId
 				};
 			}
 
@@ -372,8 +397,9 @@ const emailService = {
 		emailData.recipient = JSON.stringify(recipient);
 
 		if (sendType === 'reply') {
-			emailData.inReplyTo = emailRow.messageId;
-			emailData.relation = emailRow.messageId;
+			const replyMessageId = sanitizeHeaderValue(emailRow.messageId || inReplyTo);
+			emailData.inReplyTo = replyMessageId;
+			emailData.relation = sanitizeHeaderValue(references) || replyMessageId;
 		}
 
 		//如果权限有发送次数增加用户发送次数

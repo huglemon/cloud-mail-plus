@@ -2,6 +2,9 @@
 
 Cloud-Mail Plus provides an External API for other applications to send email and query delivery status through any domain configured in Cloud-Mail.
 
+> 面向外部 AI 的邮箱读写请使用独立的 [External AI Mailbox API](./ai-mailbox-api.md)。
+> 这里的 `X-API-Key` 是站点级全局密钥，不具备邮箱作用域，也不应交给外部助手。
+
 ## Base URL & Authentication
 
 ```

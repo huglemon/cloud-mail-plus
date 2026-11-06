@@ -118,5 +118,16 @@ const routers = {
             name: 'analysis',
             menu: true
         }
+    }],
+    // 管理员专属：permKeys 为 ['*'] 时才注册该路由。
+    '*': [{
+        path: '/external-ai',
+        name: 'ai-access',
+        component: () => import('@/views/ai-access/index.vue'),
+        meta: {
+            title: 'externalAiAccess',
+            name: 'ai-access',
+            menu: true
+        }
     }]
 }

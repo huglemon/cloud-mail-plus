@@ -59,6 +59,11 @@
           <Icon icon="fluent:fingerprint-20-filled" width="22" height="22" />
           <span class="menu-name" style="margin-left: 20px">{{$t('inviteCode')}}</span>
         </el-menu-item>
+        <el-menu-item @click="router.push({name: 'ai-access'})" index="ai-access" v-perm="'*'"
+                      :class="route.meta.name === 'ai-access' ? 'choose-item' : ''">
+          <Icon icon="mdi:robot-outline" width="21" height="21" />
+          <span class="menu-name" style="margin-left: 21px">{{$t('externalAiAccess')}}</span>
+        </el-menu-item>
         <el-menu-item @click="router.push({name: 'sys-setting'})" index="sys-setting" v-perm="'setting:query'"
                       :class="route.meta.name === 'sys-setting' ? 'choose-item' : ''">
           <Icon icon="eos-icons:system-ok-outlined" width="18" height="18" style="margin-left: 2px" />

@@ -1,0 +1,21 @@
+# mail-vue/
+> L2 | 父级: ../CLAUDE.md
+
+成员清单
+src/views/ai-access/index.vue: 管理员的外部 AI 令牌页；列表、创建、一次性明文、撤销与审计。
+src/request/ai-access.js: `/admin/ai-access` 的唯一 HTTP 入口；管理端点返回真实 4xx。
+src/perm/perm.js: 权限到路由映射；`'*'` 键只对管理员生效。
+src/layout/aside/index.vue: 侧边栏菜单；外部 AI 接入项使用 `v-perm="'*'"`。
+src/layout/main/index.vue: keep-alive 白名单；新增页面必须加入 `ai-access`。
+src/i18n/zh.js: 中文文案；`aiToken*` 与 `aiAction*` 前缀属于该页面。
+src/i18n/en.js: 英文文案；键与中文保持一一对应。
+src/request/: 其余业务请求模块，按功能拆分。
+src/views/: 邮箱、设置、用户、角色、邀请码、分析等页面。
+
+外部 AI 页面不变式
+只有 `permKeys` 包含 `'*'` 的管理员获得路由与菜单。
+明文令牌只在创建响应出现一次；离开页面或关闭对话框立即清空。
+页面不缓存令牌；列表只展示前缀、邮箱、权限、到期与审计。
+撤销后立即刷新列表；发送权限使用单独的警示色标签。
+
+[PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md

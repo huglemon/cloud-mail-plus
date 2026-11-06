@@ -1,8 +1,15 @@
+/**
+ * [INPUT]: 依赖 settingService 与 raw-email、stalwart-provisioning、ai-access 三个增量迁移模块。
+ * [OUTPUT]: 导出 dbInit（按版本顺序执行幂等迁移）与各迁移函数。
+ * [POS]: 数据库初始化链的唯一入口，由 /init/:jwt_secret 触发；新表必须挂到最新版本步骤。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
 import settingService from '../service/setting-service';
 import emailUtils from '../utils/email-utils';
 import {emailConst} from "../const/entity-const";
 import { migrateStalwartProvisioning } from './stalwart-provisioning-schema';
 import { migrateRawEmailSchema } from './raw-email-schema';
+import { migrateAiAccessSchema } from './ai-access-schema';
 
 const dbInit = {
 	async init(c) {
@@ -36,6 +43,7 @@ const dbInit = {
 		await this.v3_3DB(c);
 		await this.v3_4DB(c);
 		await this.v3_5DB(c);
+		await this.v3_6DB(c);
 		await c.env.db.prepare(`INSERT OR IGNORE INTO perm (name, perm_key, pid, type, sort) VALUES ('邮件转发', 'email:forward', 21, 2, 3);`).run();
 		await settingService.refresh(c);
 		return c.text('success');
@@ -71,6 +79,10 @@ const dbInit = {
 
 	async v3_5DB(c) {
 		await migrateRawEmailSchema(c.env.db);
+	},
+
+	async v3_6DB(c) {
+		await migrateAiAccessSchema(c.env.db);
 	},
 
 	async v3_2DB(c) {
@@ -745,4 +757,4 @@ const dbInit = {
 		]);
 	}
 };
-export { dbInit, migrateRawEmailSchema, migrateStalwartProvisioning };
+export { dbInit, migrateRawEmailSchema, migrateStalwartProvisioning, migrateAiAccessSchema };
