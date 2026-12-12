@@ -17,6 +17,9 @@ importers:
       '@cloudflare/vite-plugin':
         specifier: 1.6.0
         version: 1.6.0(rollup@4.50.0)(vite@6.3.5(@types/node@24.3.0))(workerd@1.20250823.0)(wrangler@4.33.1(@cloudflare/workers-types@4.20260501.1))
+      '@modelcontextprotocol/sdk':
+        specifier: 1.29.0
+        version: 1.29.0(@cfworker/json-schema@4.1.1)(zod@4.4.1)
       agents:
         specifier: ^0.12.0
         version: 0.12.0(@babel/core@7.29.0)(@babel/runtime@7.28.3)(@cloudflare/ai-chat@0.6.0)(@cloudflare/workers-types@4.20260501.1)(ai@6.0.172(zod@4.4.1))(react@19.1.1)(rolldown@1.0.0-rc.18)(vite@6.3.5(@types/node@24.3.0))(zod@4.4.1)

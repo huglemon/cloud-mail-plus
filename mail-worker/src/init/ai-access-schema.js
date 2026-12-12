@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 无外部依赖。
- * [OUTPUT]: 导出 AI_ACCESS_SCHEMA_SQL（建表/索引 SQL 数组）与 migrateAiAccessSchema。
- * [POS]: 外部 AI 边界表的唯一 schema 事实源；init 迁移与线上 d1 execute 共用同一组语句。
+ * [OUTPUT]: 导出 AI_ACCESS_SCHEMA_SQL（建表/索引 SQL 数组）与 migrateAiAccessSchema（含审计 channel 列迁移）。
+ * [POS]: 外部 AI 边界表的唯一 schema 事实源；init 调用迁移函数，建表语句可单独用于线上 d1 execute。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 export const AI_ACCESS_SCHEMA_SQL = Object.freeze([
@@ -33,6 +33,7 @@ export const AI_ACCESS_SCHEMA_SQL = Object.freeze([
 		token_id INTEGER NOT NULL,
 		token_prefix TEXT NOT NULL,
 		action TEXT NOT NULL,
+		channel TEXT NOT NULL DEFAULT 'rest',
 		account_id INTEGER,
 		mailbox TEXT,
 		email_id INTEGER,
@@ -64,6 +65,15 @@ export const AI_ACCESS_SCHEMA_SQL = Object.freeze([
 
 export async function migrateAiAccessSchema(db) {
 	await db.batch(AI_ACCESS_SCHEMA_SQL.map(sql => db.prepare(sql)));
+
+	// SQLite 不支持 ADD COLUMN IF NOT EXISTS；旧表只能查列后再补，重复执行安全。
+	const tableInfo = await db.prepare('PRAGMA table_info(ai_access_audit)').all();
+	const columns = Array.isArray(tableInfo) ? tableInfo : (tableInfo?.results || []);
+	if (!columns.some(column => column.name === 'channel')) {
+		await db.prepare(
+			`ALTER TABLE ai_access_audit ADD COLUMN channel TEXT NOT NULL DEFAULT 'rest'`,
+		).run();
+	}
 }
 
 export default migrateAiAccessSchema;

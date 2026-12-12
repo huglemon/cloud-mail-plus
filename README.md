@@ -90,6 +90,24 @@ curl -X POST "https://your-domain.com/api/external/ai/v1/drafts/921/send" \
 接入指南：[External AI Mailbox API](docs/ai-mailbox-api.md)
 OpenAPI：[ai-mailbox-api.openapi.yaml](docs/ai-mailbox-api.openapi.yaml)
 
+#### MCP（Streamable HTTP）
+
+MCP 与 REST 共用同一枚令牌。支持多邮箱列表、搜信、读信、附件、草稿与 `send_draft`：
+
+```json
+{
+  "mcpServers": {
+    "cloud-mail": {
+      "type": "http",
+      "url": "https://your-domain.com/api/external/ai/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+详见 [MCP 接入](docs/ai-mailbox-api.md#48-mcp-接入)。
+
 ### 3. 邮件删除 + R2 附件清理（Web UI + API）
 
 **Web UI**：选中邮件后工具栏有两个删除按钮：

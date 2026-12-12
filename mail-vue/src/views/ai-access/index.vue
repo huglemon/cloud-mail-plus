@@ -151,13 +151,16 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="auditVisible" :title="$t('aiTokenAudit')" width="780px">
+    <el-dialog v-model="auditVisible" :title="$t('aiTokenAudit')" width="880px">
       <el-table :data="auditRows" size="small" max-height="400">
         <el-table-column prop="createTime" :label="$t('date')" width="170">
           <template #default="{ row }">{{ formatTime(row.createTime) }}</template>
         </el-table-column>
         <el-table-column prop="action" :label="$t('aiTokenAction')" width="150">
           <template #default="{ row }">{{ actionLabel(row.action) }}</template>
+        </el-table-column>
+        <el-table-column prop="channel" :label="$t('aiTokenChannel')" width="90">
+          <template #default="{ row }">{{ row.channel || 'rest' }}</template>
         </el-table-column>
         <el-table-column prop="mailbox" :label="$t('aiTokenMailboxes')" show-overflow-tooltip/>
         <el-table-column prop="emailId" :label="$t('aiTokenEmailId')" width="90"/>
@@ -407,6 +410,8 @@ function permissionLabel(permission) {
 function actionLabel(action) {
   const labels = {
     identity: t('aiActionIdentity'),
+    'mcp.request': t('aiActionMcpRequest'),
+    'mailboxes.list': t('aiActionMailboxesList'),
     'messages.list': t('aiActionMessagesList'),
     'messages.read': t('aiActionMessagesRead'),
     'attachments.download': t('aiActionAttachmentDownload'),

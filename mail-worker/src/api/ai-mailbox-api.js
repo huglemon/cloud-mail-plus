@@ -1,5 +1,5 @@
 /**
- * [INPUT]: 依赖 Hono、aiAccessService 的 Bearer 认证/审计、aiMailboxService 的邮件读写、aiSendService 的草稿发送。
+ * [INPUT]: 依赖 Hono、aiAccessService 的 Bearer 认证/审计、aiMailboxService 的邮件读写、aiSendService 的草稿发送、ai-content-type 的活动内容降级、fileUtils 的下载头。
  * [OUTPUT]: 注册 /external/ai/v1 下的身份、邮件、附件、草稿与发送端点，并输出稳定 HTTP 状态与机器可读错误码。
  * [POS]: 外部 AI 的 HTTP 边界。自身不碰数据库细节；认证失败、越权、限流和发送结果全部经过审计。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -12,16 +12,9 @@ import aiAccessService from '../service/ai-access-service';
 import aiMailboxService from '../service/ai-mailbox-service';
 import aiSendService from '../service/ai-send-service';
 import fileUtils from '../utils/file-utils';
+import { safeAttachmentContentType } from '../utils/ai-content-type';
 
 const BASE = '/external/ai/v1';
-
-const ACTIVE_CONTENT_TYPE = /^(text\/html|application\/xhtml\+xml|image\/svg\+xml|application\/javascript|text\/javascript|application\/x-shockwave-flash|application\/xml|text\/xml)/i;
-
-function safeContentType(value) {
-	const type = String(value || 'application/octet-stream').trim();
-	if (!/^[\w.+-]+\/[\w.+-]+$/.test(type)) return 'application/octet-stream';
-	return ACTIVE_CONTENT_TYPE.test(type) ? 'application/octet-stream' : type;
-}
 
 async function readJson(c) {
 	let body;
@@ -197,7 +190,7 @@ app.get(`${BASE}/messages/:emailId/attachments/:attachmentId`, (c) => authorized
 	const filename = data.attachment.filename || `attachment-${attachmentId}`;
 	return new Response(data.bytes, {
 		headers: {
-			'Content-Type': safeContentType(data.attachment.mimeType),
+			'Content-Type': safeAttachmentContentType(data.attachment.mimeType),
 			'Content-Disposition': fileUtils.contentDisposition('attachment', filename),
 			'Content-Length': String(data.bytes.byteLength),
 			'Cache-Control': 'no-store, private',

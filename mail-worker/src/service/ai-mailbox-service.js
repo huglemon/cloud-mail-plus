@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 email/att/account 的 D1 表、attService 的存储读取、settingService 的 r2Domain、HTML 清洗与纯文本工具。
- * [OUTPUT]: 导出 aiMailboxService：邮件列表/详情/附件读取、草稿创建/读取/修改，以及发送前的草稿装载与落账。
+ * [OUTPUT]: 导出 aiMailboxService：邮箱未读汇总、邮件列表/详情/附件读取、草稿创建/读取/修改，以及发送前的草稿装载与落账。
  * [POS]: 外部 AI 的唯一邮件数据面。所有查询强制按令牌邮箱作用域过滤；草稿复用 email 表的 SEND+SAVING 行，发送交给 emailService。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -8,7 +8,7 @@ import orm from '../entity/orm';
 import email from '../entity/email';
 import { att } from '../entity/att';
 import { emailConst, isDel, attConst } from '../const/entity-const';
-import { and, asc, desc, eq, gt, gte, inArray, like, lt, lte, ne, or } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, like, lt, lte, ne, or, sql } from 'drizzle-orm';
 import AiAccessError from '../error/ai-access-error';
 import { aiAccessConst } from '../const/ai-access-const';
 import aiAccessService from './ai-access-service';
@@ -362,6 +362,27 @@ function messageSummary(row, attachmentCount) {
 }
 
 const aiMailboxService = {
+
+	async listMailboxSummaries(c, auth) {
+		const rows = await orm(c).select({
+			accountId: email.accountId,
+			unread: sql`count(*)`,
+		}).from(email).where(and(
+			scopePairCondition(auth),
+			eq(email.type, emailConst.type.RECEIVE),
+			eq(email.unread, emailConst.unread.UNREAD),
+			eq(email.isDel, isDel.NORMAL),
+			ne(email.status, emailConst.status.SAVING),
+		)).groupBy(email.accountId).all();
+		const unreadByAccount = new Map(rows.map(row => [row.accountId, Number(row.unread) || 0]));
+
+		return auth.mailboxes.map(mailbox => ({
+			accountId: mailbox.accountId,
+			address: mailbox.email,
+			name: mailbox.name || '',
+			unread: unreadByAccount.get(mailbox.accountId) || 0,
+		}));
+	},
 
 	async listMessages(c, auth, query = {}) {
 		const mailbox = aiAccessService.resolveMailbox(auth, query.mailbox);

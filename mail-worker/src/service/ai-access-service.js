@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖 D1/Drizzle 的 account、ai_access_token、ai_access_token_mailbox、ai_access_audit 表；依赖 aiAccessConst、AiAccessError、verifyUtils。
- * [OUTPUT]: 导出 aiAccessService：令牌创建/列表/撤销、Bearer 认证、邮箱作用域解析、限流与审计写入。
- * [POS]: 外部 AI 边界的唯一鉴权入口。HTTP 层不得自行解析令牌；所有越权判断必须经过 resolveMailbox 或 authenticate。
+ * [OUTPUT]: 导出 aiAccessService：令牌创建/列表/撤销、Bearer 解析与认证、权限断言、邮箱作用域解析、限流与审计写入。
+ * [POS]: 外部 AI 边界的唯一鉴权入口。HTTP 层不得自行解析令牌；所有越权判断必须经过 resolveMailbox、authenticate 或 assertPermission。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import orm from '../entity/orm';
@@ -231,18 +231,24 @@ const aiAccessService = {
 		return await this.getToken(c, tokenId);
 	},
 
-	async authenticate(c, { action, permission = null, touch = true } = {}) {
+	parseBearer(c) {
 		const header = String(c.req.header('Authorization') || '').trim();
 		const match = /^Bearer\s+(.+)$/i.exec(header);
 		if (!match) {
 			throw new AiAccessError('missing_token', 'Authorization: Bearer <token> is required', 401);
 		}
-
 		const plaintext = match[1].trim();
 		if (!plaintext.startsWith(TOKEN_PREFIX) || plaintext.length > 200) {
 			throw new AiAccessError('invalid_token', 'Invalid access token', 401);
 		}
+		return plaintext;
+	},
 
+	async authenticateToken(c, plaintext, {
+		action,
+		touch = true,
+		channel = aiAccessConst.auditChannel.REST,
+	} = {}) {
 		const tokenHash = await sha256Hex(plaintext);
 		const row = await orm(c).select().from(aiAccessToken)
 			.where(eq(aiAccessToken.tokenHash, tokenHash)).get();
@@ -253,13 +259,13 @@ const aiAccessService = {
 		const now = utcNow();
 		if (row.revokedAt) {
 			await this.audit(c, { tokenRow: row }, {
-				action, result: aiAccessConst.auditResult.DENIED, errorCode: 'token_revoked',
+				action, channel, result: aiAccessConst.auditResult.DENIED, errorCode: 'token_revoked',
 			});
 			throw new AiAccessError('token_revoked', 'Access token has been revoked', 401);
 		}
 		if (row.expiresAt && row.expiresAt <= now) {
 			await this.audit(c, { tokenRow: row }, {
-				action, result: aiAccessConst.auditResult.DENIED, errorCode: 'token_expired',
+				action, channel, result: aiAccessConst.auditResult.DENIED, errorCode: 'token_expired',
 			});
 			throw new AiAccessError('token_expired', 'Access token has expired', 401);
 		}
@@ -267,7 +273,7 @@ const aiAccessService = {
 		const mailboxes = await this.loadTokenMailboxes(c, row.tokenId);
 		if (mailboxes.length === 0) {
 			await this.audit(c, { tokenRow: row }, {
-				action, result: aiAccessConst.auditResult.DENIED, errorCode: 'no_mailbox_access',
+				action, channel, result: aiAccessConst.auditResult.DENIED, errorCode: 'no_mailbox_access',
 			});
 			throw new AiAccessError('no_mailbox_access', 'No accessible mailbox remains for this token', 403);
 		}
@@ -275,22 +281,12 @@ const aiAccessService = {
 		const rate = await this.consumeRateLimit(c, row).catch(async error => {
 			await this.audit(c, { tokenRow: row }, {
 				action,
+				channel,
 				result: aiAccessConst.auditResult.DENIED,
 				errorCode: error?.error || 'rate_limited',
 			});
 			throw error;
 		});
-		const permissions = parsePermissions(row.permissions);
-		if (permission && !permissions.includes(permission)) {
-			await this.audit(c, { tokenRow: row }, {
-				action, result: aiAccessConst.auditResult.DENIED, errorCode: 'insufficient_permission',
-			});
-			throw new AiAccessError(
-				'insufficient_permission',
-				`This token does not grant ${permission}`,
-				403,
-			);
-		}
 
 		if (touch) await this.touchLastUsed(c, row);
 
@@ -299,10 +295,43 @@ const aiAccessService = {
 			tokenId: row.tokenId,
 			tokenPrefix: row.tokenPrefix,
 			name: row.name,
-			permissions,
+			permissions: parsePermissions(row.permissions),
 			mailboxes,
 			rate,
 		};
+	},
+
+	async assertPermission(c, auth, permission, {
+		action,
+		channel = aiAccessConst.auditChannel.REST,
+		audit = true,
+	} = {}) {
+		if (auth.permissions.includes(permission)) return;
+		if (audit) {
+			await this.audit(c, auth, {
+				action,
+				channel,
+				result: aiAccessConst.auditResult.DENIED,
+				errorCode: 'insufficient_permission',
+			});
+		}
+		throw new AiAccessError(
+			'insufficient_permission',
+			`This token does not grant ${permission}`,
+			403,
+		);
+	},
+
+	async authenticate(c, {
+		action,
+		permission = null,
+		touch = true,
+		channel = aiAccessConst.auditChannel.REST,
+	} = {}) {
+		const plaintext = this.parseBearer(c);
+		const auth = await this.authenticateToken(c, plaintext, { action, touch, channel });
+		if (permission) await this.assertPermission(c, auth, permission, { action, channel });
+		return auth;
 	},
 
 	async loadTokenMailboxes(c, tokenId) {
@@ -387,7 +416,16 @@ const aiAccessService = {
 		}
 	},
 
-	async audit(c, auth, { action, mailbox, accountId, emailId, result, errorCode, detail } = {}) {
+	async audit(c, auth, {
+		action,
+		mailbox,
+		accountId,
+		emailId,
+		result,
+		errorCode,
+		detail,
+		channel = aiAccessConst.auditChannel.REST,
+	} = {}) {
 		const tokenRow = auth?.tokenRow;
 		if (!tokenRow) return;
 		const mailboxEmail = typeof mailbox === 'string' ? mailbox : mailbox?.email;
@@ -397,6 +435,9 @@ const aiAccessService = {
 				tokenId: tokenRow.tokenId,
 				tokenPrefix: tokenRow.tokenPrefix,
 				action: action || 'unknown',
+				channel: channel === aiAccessConst.auditChannel.MCP
+					? aiAccessConst.auditChannel.MCP
+					: aiAccessConst.auditChannel.REST,
 				accountId: accountId ?? mailboxAccountId ?? null,
 				mailbox: mailboxEmail ?? null,
 				emailId: emailId ?? null,
@@ -433,6 +474,7 @@ const aiAccessService = {
 				tokenId: row.tokenId,
 				tokenPrefix: row.tokenPrefix,
 				action: row.action,
+				channel: row.channel || aiAccessConst.auditChannel.REST,
 				accountId: row.accountId,
 				mailbox: row.mailbox,
 				emailId: row.emailId,

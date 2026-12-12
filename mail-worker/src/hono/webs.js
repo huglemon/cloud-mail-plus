@@ -33,4 +33,5 @@ import '../api/agent-api'
 import '../api/translation-api'
 import '../api/ai-access-api'
 import '../api/ai-mailbox-api'
+import '../api/ai-mailbox-mcp-api'
 export default app;

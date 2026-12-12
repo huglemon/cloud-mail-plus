@@ -3,7 +3,7 @@
 Vue + Cloudflare Workers + D1 + R2 + Queues + Node.js + Stalwart
 
 <directory>
-mail-worker/ - Webmail API、邮件存储和同步队列；外部 AI 令牌与受限邮箱 API。
+mail-worker/ - Webmail API、邮件存储和同步队列；外部 AI 令牌与受限邮箱 REST/MCP API。
 mail-vue/ - 邮箱界面、客户端密码入口与管理员的外部 AI 令牌页面。
 mail-bridge/ - SMTP 投递、IMAP 核验与账号配置。
 deploy/ - 容器示例与部署基线。

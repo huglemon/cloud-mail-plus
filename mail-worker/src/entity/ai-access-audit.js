@@ -5,6 +5,12 @@
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import { sqliteTable, text, integer, index } from 'drizzle-orm/sqlite-core';
+/**
+ * [INPUT]: 依赖 drizzle-orm 的 sqliteTable、index 与 sql。
+ * [OUTPUT]: 导出 aiAccessAudit 表定义：令牌审计行，含动作、通道、邮箱、结果与错误码。
+ * [POS]: 外部 AI 边界的审计表。aiAccessService 只写入，管理员审计端点只读取。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
 import { sql } from 'drizzle-orm';
 
 export const aiAccessAudit = sqliteTable('ai_access_audit', {
@@ -12,6 +18,7 @@ export const aiAccessAudit = sqliteTable('ai_access_audit', {
 	tokenId: integer('token_id').notNull(),
 	tokenPrefix: text('token_prefix').notNull(),
 	action: text('action').notNull(),
+	channel: text('channel').notNull().default('rest'),
 	accountId: integer('account_id'),
 	mailbox: text('mailbox'),
 	emailId: integer('email_id'),

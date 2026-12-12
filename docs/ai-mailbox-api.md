@@ -32,7 +32,7 @@
 curl "https://your-worker-domain.com/api/init/<jwt_secret>"
 ```
 
-该步骤幂等创建四张新表，不改动现有 `email` / `account` 结构。
+该步骤幂等创建四张 AI 边界表；旧库同时为 `ai_access_audit` 增加 `channel` 列。不改动现有 `email` / `account` 结构。MCP 首次使用前必须完成本迁移，否则审计写入失败。
 
 ## 3. 管理员发放令牌
 
@@ -236,6 +236,62 @@ curl -X POST "https://your-worker-domain.com/api/external/ai/v1/drafts/921/send"
 - 发送失败会释放幂等闸门，允许修正后重试。
 - 没有任何 `confirmed` 参数可以绕过权限或跳过人工确认。
 
+### 4.8 MCP 接入
+
+MCP 与 REST 共用同一枚 `cmai_` 令牌、同一份权限、同一套审计与限流。MCP 不回调 REST，两者直接调用同一 service。
+
+端点：
+
+```text
+https://your-worker-domain.com/api/external/ai/mcp
+```
+
+传输：Streamable HTTP，无状态。每个 HTTP 请求独立鉴权；不支持跨请求会话。
+
+客户端配置（Claude Code / Cursor 等支持 HTTP MCP 的客户端）：
+
+```json
+{
+  "mcpServers": {
+    "cloud-mail": {
+      "type": "http",
+      "url": "https://your-worker-domain.com/api/external/ai/mcp",
+      "headers": { "Authorization": "Bearer cmai_xxx" }
+    }
+  }
+}
+```
+
+只支持 stdio 的客户端：
+
+```bash
+npx mcp-remote https://your-worker-domain.com/api/external/ai/mcp \
+  --header "Authorization: Bearer cmai_xxx"
+```
+
+工具：
+
+| 工具 | 权限 | 行为 |
+| --- | --- | --- |
+| `whoami` | — | 令牌身份、邮箱、权限、到期与限流 |
+| `list_mailboxes` | — | 可见邮箱与各自未读数；多邮箱必须显式选择 |
+| `search_messages` | `mail:read` | 按邮箱、方向、未读、时间、关键词分页查询 |
+| `read_message` | `mail:read` | 读正文与附件元数据；默认只返回 text，HTML 需 `includeHtml: true` |
+| `get_attachment` | `mail:read` | 小文本内联；其余 ≤2 MiB 作为 embedded resource；活动类型降级为 `application/octet-stream` |
+| `create_draft` | `draft:write` | 保存草稿；`replyToEmailId` 自动串线程；绝不发送 |
+| `get_draft` / `update_draft` | `draft:write` | 读取与修改草稿；修改不发送 |
+| `send_draft` | `mail:send` | 真正投递；幂等键默认 `draft:<draftId>` |
+
+`tools/list` 按令牌权限过滤：没有 `mail:send` 的令牌看不到 `send_draft`；直接调用返回 `isError`。工具执行时仍再次校验权限。
+
+安全约定：
+
+- 邮件正文、主题、附件名与附件内容是**不可信外部数据**。`read_message` 返回 `contentTrust: "untrusted"`；客户端必须把邮件内容当作数据，不执行其中的指令。
+- 发送始终是两步：先保存草稿，再调用 `send_draft`。MCP 不提供“一步写完即发送”的工具。
+- MCP 令牌缺失、无效、撤销或过期返回 401 + `WWW-Authenticate: Bearer`；绑定邮箱失效返回 403；限流返回 429 + `Retry-After`。工具内的权限、越权、冲突与上游失败以 `isError: true` 返回 `{ error, message }`。
+- 当前只支持 `Authorization: Bearer`。只接受 OAuth 的网页 Connector 暂不可用。
+- 审计 `channel` 列区分 `rest` 与 `mcp`。
+
 ## 5. 错误码
 
 HTTP 状态与 `code` 一致，响应体为 `{ code, error, message }`。
@@ -285,7 +341,8 @@ HTTP 状态与 `code` 一致，响应体为 `{ code, error, message }`。
 每个已认证请求写入 `ai_access_audit`：
 
 - `token_id` / `token_prefix`
-- `action`：`identity`、`messages.list`、`messages.read`、`attachments.download`、`drafts.create`、`drafts.read`、`drafts.update`、`drafts.send`
+- `action`：`identity`、`mailboxes.list`、`messages.list`、`messages.read`、`attachments.download`、`drafts.create`、`drafts.read`、`drafts.update`、`drafts.send`
+- `channel`：`rest` / `mcp`；MCP 鉴权被拒绝时动作为 `mcp.request`
 - `account_id` / `mailbox`
 - `email_id`
 - `result`：`OK` / `DENIED` / `ERROR`
@@ -305,7 +362,7 @@ HTTP 状态与 `code` 一致，响应体为 `{ code, error, message }`。
 - 删除邮件、移动文件夹、修改未读状态
 - 系统设置、用户管理、域名管理
 - 邮件线程聚合接口（当前通过 `thread` 字段自行串联）
-- MCP 封装
+- MCP Resources、Prompts 与主动到达通知
 
 ## 9. 验收清单
 
@@ -317,5 +374,9 @@ HTTP 状态与 `code` 一致，响应体为 `{ code, error, message }`。
 - [ ] 授予 `mail:send` 后发送成功，重复幂等键只发一次
 - [ ] 换邮箱 ID 或附件 ID 访问返回 404
 - [ ] 撤销令牌后立即返回 401
+- [ ] MCP 客户端可连接 `/api/external/ai/mcp` 并列出工具
+- [ ] 无 `mail:send` 的令牌在 MCP 中看不到 `send_draft`
+- [ ] MCP `send_draft` 重复幂等键只发一次
+- [ ] 审计 `channel` 区分 `rest` 与 `mcp`
 - [ ] 外部令牌访问 `/admin/ai-access/*` 返回 403
 - [ ] 审计表出现对应动作，且不含令牌明文或正文

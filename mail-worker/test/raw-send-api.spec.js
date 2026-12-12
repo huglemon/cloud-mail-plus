@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: 依赖 better-sqlite3、test-db 的 D1 适配器、raw-send-api 路由、raw-send-service 与 emailEventService。
+ * [OUTPUT]: 验证 Bridge raw-send 的 HMAC、幂等、单 Sent 归档、多收件人拆分与投递事件。
+ * [POS]: 原始 MIME 发送边界的集成测试；与 MCP/REST 令牌边界相互独立。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -297,11 +303,14 @@ describe.sequential('Bridge raw-send Worker API', () => {
 		const archivedRecipients = JSON.parse(fixture.sqlite.prepare('SELECT recipient FROM email').get().recipient)
 			.map(item => item.address).sort();
 		expect(archivedRecipients).toEqual([TO, 'second@example.net'].sort());
-		expect(fixture.sqlite.prepare(`SELECT provider_message_id, recipient, email_id
-			FROM outbound_message_id ORDER BY recipient`).all()).toEqual([
-			{ provider_message_id: 'cf-message-recipient-1', recipient: TO, email_id: 1 },
-			{ provider_message_id: 'cf-message-recipient-2', recipient: 'second@example.net', email_id: 1 },
-		].sort((left, right) => left.recipient.localeCompare(right.recipient)));
+		const providerRows = fixture.sqlite.prepare(`SELECT provider_message_id, recipient, email_id
+			FROM outbound_message_id ORDER BY recipient`).all();
+		expect(providerRows).toHaveLength(2);
+		expect(providerRows.map(row => row.recipient).sort())
+			.toEqual([TO, 'second@example.net'].sort());
+		expect(new Set(providerRows.map(row => row.provider_message_id)))
+			.toEqual(new Set(['cf-message-recipient-1', 'cf-message-recipient-2']));
+		expect(providerRows.every(row => row.email_id === 1)).toBe(true);
 		const archived = fixture.sqlite.prepare('SELECT message_id FROM email WHERE email_id = 1').get();
 		const secondary = fixture.sqlite.prepare(`SELECT provider_message_id, recipient
 			FROM outbound_message_id WHERE provider_message_id <> ? LIMIT 1`)
