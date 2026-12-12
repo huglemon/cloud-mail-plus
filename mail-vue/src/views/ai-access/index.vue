@@ -154,34 +154,24 @@
     </el-dialog>
 
     <el-dialog v-model="mcpGuideVisible" :title="$t('aiMcpGuideTitle')" width="720px">
-      <div class="mcp-endpoint">
-        <span class="label">{{ $t('aiMcpGuideEndpoint') }}</span>
-        <code>{{ mcpEndpoint }}</code>
-        <el-button link type="primary" size="small" @click="copyEndpoint">{{ $t('copy') }}</el-button>
-      </div>
-
+      <div>{{ $t('aiMcpChoose') }}</div>
       <el-radio-group v-model="mcpClient" class="mcp-client">
-        <el-radio-button value="claude">Claude Code</el-radio-button>
-        <el-radio-button value="cursor">Cursor</el-radio-button>
+        <el-radio-button value="ChatGPT">ChatGPT</el-radio-button>
+        <el-radio-button value="WorkBuddy">WorkBuddy</el-radio-button>
+        <el-radio-button value="豆包">{{ $t('aiMcpDoubao') }}</el-radio-button>
+        <el-radio-button value="Grokbot">Grokbot</el-radio-button>
       </el-radio-group>
-
-      <div class="hint">{{ mcpClientHint }}</div>
-      <pre class="mcp-code"><code>{{ mcpConfigText }}</code></pre>
-
-      <el-collapse class="mcp-steps">
-        <el-collapse-item :title="$t('aiMcpGuideStepsTitle')" name="steps">
-          <ol>
-            <li>{{ $t('aiMcpGuideToken') }}</li>
-            <li>{{ $t('aiMcpGuideEnv') }}</li>
-            <li>{{ $t('aiMcpGuideVerify') }}</li>
-          </ol>
-        </el-collapse-item>
-      </el-collapse>
-
+      <ol class="mcp-steps">
+        <li>{{ $t('aiMcpStepToken') }}</li>
+        <li>{{ $t('aiMcpStepCopy') }}</li>
+        <li>{{ $t('aiMcpStepSend', {client: mcpClient}) }}</li>
+      </ol>
+      <el-alert :title="$t('aiMcpNotice')" type="info" :closable="false" show-icon />
+      <p class="hint">{{ $t('aiMcpPreview') }}</p>
+      <el-input type="textarea" :rows="7" :model-value="mcpPrompt" readonly :aria-label="$t('aiMcpPreview')" />
       <template #footer>
         <el-button @click="mcpGuideVisible = false">{{ $t('cancel') }}</el-button>
-        <el-button @click="copyFullGuide">{{ $t('aiMcpGuideCopyFull') }}</el-button>
-        <el-button type="primary" @click="copyConfig">{{ $t('aiMcpGuideCopyConfig') }}</el-button>
+        <el-button type="primary" @click="copyMcpPrompt">{{ $t('aiMcpCopyPrompt') }}</el-button>
       </template>
     </el-dialog>
 
@@ -245,7 +235,7 @@ const mailboxOptions = reactive([])
 const secretVisible = ref(false)
 const secret = ref('')
 const mcpGuideVisible = ref(false)
-const mcpClient = ref('claude')
+const mcpClient = ref('ChatGPT')
 const auditVisible = ref(false)
 const auditLoading = ref(false)
 const auditToken = ref(null)
@@ -377,51 +367,20 @@ function copySecret() {
 
 const mcpEndpoint = computed(() => new URL('/api/external/ai/mcp', window.location.origin).href)
 
-const mcpClientHint = computed(() => (
-  mcpClient.value === 'claude' ? t('aiMcpGuideClaudeHint') : t('aiMcpGuideCursorHint')
-))
-
-const mcpConfigText = computed(() => {
-  const server = mcpClient.value === 'claude'
-    ? {
-      type: 'http',
-      url: mcpEndpoint.value,
-      headers: {Authorization: 'Bearer ${CLOUD_MAIL_AI_TOKEN}'}
-    }
-    : {
-      url: mcpEndpoint.value,
-      headers: {Authorization: 'Bearer ${env:CLOUD_MAIL_AI_TOKEN}'}
-    }
-  return JSON.stringify({mcpServers: {'cloud-mail': server}}, null, 2)
-})
-
-const mcpFullGuideText = computed(() => [
-  `# ${t('aiMcpGuideTitle')}`,
-  `${t('aiMcpGuideEndpoint')}: ${mcpEndpoint.value}`,
-  mcpClientHint.value,
-  '```json',
-  mcpConfigText.value,
-  '```',
-  `## ${t('aiMcpGuideStepsTitle')}`,
-  `1. ${t('aiMcpGuideToken')}`,
-  `2. ${t('aiMcpGuideEnv')}`,
-  `3. ${t('aiMcpGuideVerify')}`
+const mcpPrompt = computed(() => [
+  t('aiMcpPromptIntro', {client: mcpClient.value}),
+  `${t('aiMcpPromptAddress')} ${mcpEndpoint.value}`,
+  t('aiMcpPromptAuth'),
+  t('aiMcpPromptCheck'),
+  t('aiMcpPromptVerify')
 ].join('\n\n'))
 
 function openMcpGuide() {
   mcpGuideVisible.value = true
 }
 
-function copyEndpoint() {
-  return copyText(mcpEndpoint.value, t('aiMcpGuideEndpointCopied'))
-}
-
-function copyConfig() {
-  return copyText(mcpConfigText.value, t('aiMcpGuideConfigCopied'))
-}
-
-function copyFullGuide() {
-  return copyText(mcpFullGuideText.value, t('aiMcpGuideFullCopied'))
+function copyMcpPrompt() {
+  return copyText(mcpPrompt.value, t('aiMcpPromptCopied'))
 }
 
 function revoke(token) {
@@ -648,62 +607,17 @@ function formatTime(value) {
   font-size: 13px;
 }
 
-.mcp-endpoint {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 10px 12px;
-  border-radius: 6px;
-  background: var(--el-fill-color-light);
-  border: 1px solid var(--el-border-color);
-
-  .label {
-    color: var(--el-text-color-secondary);
-    font-size: 13px;
-  }
-
-  code {
-    min-width: 0;
-    word-break: break-all;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 13px;
-  }
-}
-
 .mcp-client {
-  display: block;
+  display: flex;
+  flex-wrap: wrap;
   margin-top: 14px;
 }
 
-.mcp-code {
-  margin: 8px 0 0;
-  padding: 12px;
-  max-height: 260px;
-  overflow: auto;
-  border-radius: 6px;
-  background: var(--el-fill-color-light);
-  border: 1px solid var(--el-border-color);
-
-  code {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 12px;
-    line-height: 1.6;
-    white-space: pre-wrap;
-    word-break: break-all;
-  }
-}
-
 .mcp-steps {
-  margin-top: 12px;
-
-  ol {
-    margin: 0;
-    padding-left: 20px;
-    color: var(--el-text-color-regular);
-    font-size: 13px;
-    line-height: 1.8;
-  }
+  margin: 16px 0;
+  padding-left: 20px;
+  color: var(--el-text-color-regular);
+  line-height: 1.8;
 }
 
 .secret-box {

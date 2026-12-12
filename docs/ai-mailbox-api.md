@@ -248,7 +248,7 @@ https://your-worker-domain.com/api/external/ai/mcp
 
 传输：Streamable HTTP，无状态。每个 HTTP 请求独立鉴权；不支持跨请求会话。
 
-在管理员的「外部 AI 接入」页，点 **MCP 安装引导**。弹框可切换 Claude Code / Cursor，并复制当前客户端配置或含首次使用步骤的完整引导。创建令牌后的弹窗也提供入口。引导使用当前站点的端点，只引用环境变量 `CLOUD_MAIL_AI_TOKEN`，不包含令牌明文。
+在管理员的「外部 AI 接入」页，点 **MCP 安装引导**，选择 AI 助手并复制接入请求。助手需确认自身支持远程 MCP 和 Bearer 请求头，再引导用户通过安全入口配置令牌。引导不包含令牌明文；各产品的连接能力有差异。
 
 客户端配置（Claude Code / Cursor 等支持 HTTP MCP 的客户端）：
 
