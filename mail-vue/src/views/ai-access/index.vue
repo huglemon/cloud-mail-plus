@@ -1,6 +1,6 @@
 <!--
   [INPUT]: 依赖 @/request/ai-access.js、Element Plus 表单/表格、@/utils/day.js 时区格式化。
-  [OUTPUT]: 管理员的外部 AI 令牌管理页：列表、创建、一次性明文展示、撤销与审计。
+  [OUTPUT]: 管理员的外部 AI 令牌页：发放、撤销、审计与无密钥的 MCP 安装引导。
   [POS]: 只有 permKeys 包含 '*' 的管理员可见；普通用户既无菜单也无路由。
   [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 -->
@@ -11,6 +11,7 @@
         <Icon icon="ion:add-outline" width="18" height="18" style="margin-right: 4px"/>
         {{ $t('aiTokenCreate') }}
       </el-button>
+      <el-button size="small" @click="copyMcpGuide">{{ $t('aiMcpGuideCopy') }}</el-button>
       <span class="spacer"></span>
       <Icon class="icon" icon="ion:reload" width="18" height="18" @click="loadTokens"/>
     </div>
@@ -147,7 +148,21 @@
       </div>
       <div class="hint">{{ $t('aiTokenSecretHint') }}</div>
       <template #footer>
+        <el-button @click="copyMcpGuide">{{ $t('aiMcpGuideCopy') }}</el-button>
         <el-button type="primary" @click="secretVisible = false">{{ $t('finish') }}</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="mcpGuideVisible" :title="$t('aiMcpGuideTitle')" width="680px">
+      <el-input
+          type="textarea"
+          :rows="12"
+          :model-value="mcpGuideText"
+          :aria-label="$t('aiMcpGuideTitle')"
+          readonly
+      />
+      <template #footer>
+        <el-button type="primary" @click="mcpGuideVisible = false">{{ $t('finish') }}</el-button>
       </template>
     </el-dialog>
 
@@ -210,6 +225,8 @@ const mailboxLoading = ref(false)
 const mailboxOptions = reactive([])
 const secretVisible = ref(false)
 const secret = ref('')
+const mcpGuideVisible = ref(false)
+const mcpGuideText = ref('')
 const auditVisible = ref(false)
 const auditLoading = ref(false)
 const auditToken = ref(null)
@@ -326,14 +343,45 @@ function clearSecret() {
   secret.value = ''
 }
 
-async function copySecret() {
+async function copyText(text, successMessage, onFailure) {
   try {
-    await navigator.clipboard.writeText(secret.value)
-    ElMessage({message: t('aiTokenCopied'), type: 'success', plain: true})
-  } catch (error) {
-    console.error('copy failed', error)
+    await navigator.clipboard.writeText(text)
+    ElMessage({message: successMessage, type: 'success', plain: true})
+  } catch {
+    onFailure?.()
     ElMessage({message: t('copyManual'), type: 'error', plain: true})
   }
+}
+
+function copySecret() {
+  return copyText(secret.value, t('aiTokenCopied'))
+}
+
+function buildMcpGuide() {
+  const url = new URL('/api/external/ai/mcp', window.location.origin).href
+  const configBlock = (server) => [
+    '```json',
+    JSON.stringify({mcpServers: {'cloud-mail': {url, ...server}}}, null, 2),
+    '```'
+  ].join('\n')
+
+  return [
+    `# ${t('aiMcpGuideTitle')}`,
+    t('aiMcpGuideToken'),
+    t('aiMcpGuideClaudeCode'),
+    configBlock({type: 'http', headers: {Authorization: 'Bearer ${CLOUD_MAIL_AI_TOKEN}'}}),
+    t('aiMcpGuideCursor'),
+    configBlock({headers: {Authorization: 'Bearer ${env:CLOUD_MAIL_AI_TOKEN}'}}),
+    t('aiMcpGuideVerify')
+  ].join('\n\n')
+}
+
+function copyMcpGuide() {
+  const guide = buildMcpGuide()
+  return copyText(guide, t('copied', {label: t('aiMcpGuideTitle')}), () => {
+    mcpGuideText.value = guide
+    mcpGuideVisible.value = true
+  })
 }
 
 function revoke(token) {
