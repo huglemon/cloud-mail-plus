@@ -36,7 +36,7 @@ curl "https://your-worker-domain.com/api/init/<jwt_secret>"
 
 ## 3. 管理员发放令牌
 
-管理员可在侧边栏 **外部 AI 接入** 页面完成创建、撤销和审计查看。该页面只对管理员可见。
+管理员可在侧边栏 **外部 AI 接入** 页面完成创建、修改可管理邮箱、撤销、删除和审计查看。该页面只对管理员可见。
 也可直接调用下面的 HTTP API。
 
 管理员会话使用现有 JWT 请求头 `Authorization: <jwt>`（不带 `Bearer`）。
@@ -78,15 +78,25 @@ curl -X POST "https://your-worker-domain.com/api/admin/ai-access/tokens" \
 
 立即把该明文令牌放入助手侧的密钥存储。服务端无法再次展示它。
 
-### 列表、撤销、审计
+### 列表、修改邮箱、撤销、删除与审计
 
 ```bash
 # 列表（不含哈希与明文）
 curl "https://your-worker-domain.com/api/admin/ai-access/tokens" \
   -H "Authorization: $CLOUD_MAIL_JWT"
 
+# 修改可管理邮箱（整体替换，立即生效）
+curl -X PUT "https://your-worker-domain.com/api/admin/ai-access/tokens/3/mailboxes" \
+  -H "Authorization: $CLOUD_MAIL_JWT" \
+  -H "Content-Type: application/json" \
+  -d '{"mailboxes":["dollar@charcoalgo.com","sales@charcoalgo.com"]}'
+
 # 立即撤销
 curl -X POST "https://your-worker-domain.com/api/admin/ai-access/tokens/3/revoke" \
+  -H "Authorization: $CLOUD_MAIL_JWT"
+
+# 永久删除令牌（同时清理邮箱绑定与发送幂等账本；审计记录保留）
+curl -X DELETE "https://your-worker-domain.com/api/admin/ai-access/tokens/3" \
   -H "Authorization: $CLOUD_MAIL_JWT"
 
 # 最近 50 条审计
@@ -97,6 +107,8 @@ curl "https://your-worker-domain.com/api/admin/ai-access/tokens/3/audit?limit=50
 curl "https://your-worker-domain.com/api/admin/ai-access/mailboxes?q=charcoalgo.com" \
   -H "Authorization: $CLOUD_MAIL_JWT"
 ```
+
+`PUT .../mailboxes` 整体替换绑定列表；旧邮箱立即失去访问权，已撤销令牌返回 409 `token_not_editable`。`DELETE .../tokens/{id}` 永久移除令牌、邮箱绑定与发送幂等账本，旧令牌立即返回 401；`ai_access_audit` 历史保留。
 
 ### 权限组合
 
@@ -319,6 +331,7 @@ HTTP 状态与 `code` 一致，响应体为 `{ code, error, message }`。
 | 409 | `send_in_progress` | 同一草稿已有发送在途 |
 | 409 | `draft_already_sent` | 草稿已成功发送 |
 | 409 | `draft_not_editable` | 草稿已不在可编辑状态 |
+| 409 | `token_not_editable` | 已撤销令牌不可修改可管理邮箱 |
 | 409 | `idempotency_key_reused` | 幂等键已用于另一草稿 |
 | 413 | `body_too_large` / `attachment_too_large` | 超出大小限制 |
 | 429 | `rate_limited` | 超过每分钟限流 |
@@ -376,6 +389,8 @@ HTTP 状态与 `code` 一致，响应体为 `{ code, error, message }`。
 - [ ] 授予 `mail:send` 后发送成功，重复幂等键只发一次
 - [ ] 换邮箱 ID 或附件 ID 访问返回 404
 - [ ] 撤销令牌后立即返回 401
+- [ ] 管理员可修改令牌可管理邮箱，旧邮箱立即不可访问
+- [ ] 管理员可删除令牌，旧令牌立即返回 401，审计记录保留
 - [ ] MCP 客户端可连接 `/api/external/ai/mcp` 并列出工具
 - [ ] 无 `mail:send` 的令牌在 MCP 中看不到 `send_draft`
 - [ ] MCP `send_draft` 重复幂等键只发一次

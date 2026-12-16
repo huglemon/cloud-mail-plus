@@ -134,6 +134,89 @@ describe.sequential('external AI mailbox access', () => {
 		});
 	});
 
+	describe('token mailbox management', () => {
+		it('replaces the mailbox scope of an active token', async () => {
+			const created = await issueToken(fixture.env, { mailboxes: ['dollar@charcoalgo.com'] });
+			const context = serviceContext(fixture.env);
+
+			const updated = await aiAccessService.updateTokenMailboxes(
+				context,
+				created.record.id,
+				['sales@charcoalgo.com', 'desk@other.test'],
+			);
+			expect(updated.mailboxes).toEqual([
+				{ accountId: 12, address: 'sales@charcoalgo.com' },
+				{ accountId: 13, address: 'desk@other.test' },
+			]);
+
+			const auth = await authenticate(fixture.env, created.token);
+			expect(auth.mailboxes.map(mailbox => mailbox.email)).toEqual([
+				'sales@charcoalgo.com',
+				'desk@other.test',
+			]);
+			await expect(aiMailboxService.listMessages(fixture.c, auth, {
+				mailbox: 'dollar@charcoalgo.com',
+			})).rejects.toMatchObject({ error: 'mailbox_forbidden', status: 403 });
+			const data = await aiMailboxService.listMessages(fixture.c, auth, {
+				mailbox: 'sales@charcoalgo.com',
+			});
+			expect(data.mailbox).toBe('sales@charcoalgo.com');
+		});
+
+		it('rejects invalid mailbox lists and revoked tokens', async () => {
+			const created = await issueToken(fixture.env);
+			const context = serviceContext(fixture.env);
+
+			await expect(aiAccessService.updateTokenMailboxes(context, created.record.id, []))
+				.rejects.toMatchObject({ error: 'mailbox_required', status: 400 });
+			await expect(aiAccessService.updateTokenMailboxes(
+				context,
+				created.record.id,
+				['nobody@charcoalgo.com'],
+			)).rejects.toMatchObject({ error: 'mailbox_not_found', status: 400 });
+			await expect(aiAccessService.updateTokenMailboxes(context, 999999, ['sales@charcoalgo.com']))
+				.rejects.toMatchObject({ error: 'token_not_found', status: 404 });
+
+			await aiAccessService.revokeToken(context, created.record.id);
+			await expect(aiAccessService.updateTokenMailboxes(
+				context,
+				created.record.id,
+				['sales@charcoalgo.com'],
+			)).rejects.toMatchObject({ error: 'token_not_editable', status: 409 });
+		});
+
+		it('deletes the token, its bindings and idempotency rows but keeps audit history', async () => {
+			const created = await issueToken(fixture.env);
+			const context = serviceContext(fixture.env);
+			const auth = await authenticate(fixture.env, created.token);
+			await aiAccessService.audit(fixture.c, auth, {
+				action: 'test.action',
+				result: 'OK',
+				mailbox: 'dollar@charcoalgo.com',
+			});
+			fixture.sqlite.prepare(`
+				INSERT INTO ai_access_idempotency
+					(token_id, idempotency_key, draft_id, state, result)
+				VALUES (?, 'key-1', 999, 'SUCCEEDED', '{}')
+			`).run(created.record.id);
+
+			const deleted = await aiAccessService.deleteToken(context, created.record.id);
+			expect(deleted).toEqual({ id: created.record.id, deleted: true });
+			await expect(aiAccessService.getToken(context, created.record.id)).resolves.toBeNull();
+			await expect(authenticate(fixture.env, created.token))
+				.rejects.toMatchObject({ error: 'invalid_token', status: 401 });
+
+			const count = table => fixture.sqlite.prepare(
+				`SELECT COUNT(*) AS count FROM ${table} WHERE token_id = ?`,
+			).get(created.record.id).count;
+			expect(count('ai_access_token_mailbox')).toBe(0);
+			expect(count('ai_access_idempotency')).toBe(0);
+			expect(count('ai_access_audit')).toBeGreaterThan(0);
+			await expect(aiAccessService.deleteToken(context, created.record.id))
+				.rejects.toMatchObject({ error: 'token_not_found', status: 404 });
+		});
+	});
+
 	describe('message scoping', () => {
 		it('lists only the token mailbox and excludes drafts', async () => {
 			const created = await issueToken(fixture.env);

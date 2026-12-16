@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 @/axios/index.js 的 JWT 请求封装。
- * [OUTPUT]: 导出外部 AI 令牌的列表、创建、撤销、审计与可绑定邮箱查询函数。
+ * [OUTPUT]: 导出外部 AI 令牌的列表、创建、修改可管理邮箱、撤销、删除、审计与可绑定邮箱查询函数。
  * [POS]: 管理员令牌页面的唯一 HTTP 入口；仅 admin 路由可达。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -17,6 +17,14 @@ export function aiAccessCreateToken(form) {
 
 export function aiAccessRevokeToken(tokenId) {
     return http.post(`/admin/ai-access/tokens/${tokenId}/revoke`, null, { noMsg: true })
+}
+
+export function aiAccessUpdateTokenMailboxes(tokenId, mailboxes) {
+    return http.put(`/admin/ai-access/tokens/${tokenId}/mailboxes`, { mailboxes }, { noMsg: true })
+}
+
+export function aiAccessDeleteToken(tokenId) {
+    return http.delete(`/admin/ai-access/tokens/${tokenId}`, { noMsg: true })
 }
 
 export function aiAccessTokenAudit(tokenId, { limit = 50, cursor } = {}) {

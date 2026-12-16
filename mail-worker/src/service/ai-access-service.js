@@ -1,6 +1,6 @@
 /**
- * [INPUT]: 依赖 D1/Drizzle 的 account、ai_access_token、ai_access_token_mailbox、ai_access_audit 表；依赖 aiAccessConst、AiAccessError、verifyUtils。
- * [OUTPUT]: 导出 aiAccessService：令牌创建/列表/撤销、Bearer 解析与认证、权限断言、邮箱作用域解析、限流与审计写入。
+ * [INPUT]: 依赖 D1/Drizzle 的 account、ai_access_token、ai_access_token_mailbox、ai_access_audit、ai_access_idempotency 表；依赖 aiAccessConst、AiAccessError、verifyUtils。
+ * [OUTPUT]: 导出 aiAccessService：令牌创建/列表/撤销/删除、可管理邮箱更新、Bearer 解析与认证、权限断言、邮箱作用域解析、限流与审计写入。
  * [POS]: 外部 AI 边界的唯一鉴权入口。HTTP 层不得自行解析令牌；所有越权判断必须经过 resolveMailbox、authenticate 或 assertPermission。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -8,6 +8,7 @@ import orm from '../entity/orm';
 import account from '../entity/account';
 import { aiAccessToken, aiAccessTokenMailbox } from '../entity/ai-access-token';
 import { aiAccessAudit } from '../entity/ai-access-audit';
+import { aiAccessIdempotency } from '../entity/ai-access-idempotency';
 import { and, asc, desc, eq, inArray, isNull, like, lt, or, sql } from 'drizzle-orm';
 import AiAccessError from '../error/ai-access-error';
 import { aiAccessConst } from '../const/ai-access-const';
@@ -229,6 +230,71 @@ const aiAccessService = {
 				.where(eq(aiAccessToken.tokenId, tokenId)).run();
 		}
 		return await this.getToken(c, tokenId);
+	},
+
+	async updateTokenMailboxes(c, tokenId, mailboxes) {
+		const row = await orm(c).select().from(aiAccessToken)
+			.where(eq(aiAccessToken.tokenId, tokenId)).get();
+		if (!row) {
+			throw new AiAccessError('token_not_found', 'Token not found', 404);
+		}
+		if (row.revokedAt) {
+			throw new AiAccessError('token_not_editable', 'Revoked tokens cannot be modified', 409);
+		}
+		if (!Array.isArray(mailboxes)) {
+			throw new AiAccessError('mailbox_required', 'mailboxes must be an array of addresses', 400);
+		}
+
+		const resolved = await loadActiveMailboxes(c, mailboxes);
+		const previous = await orm(c).select().from(aiAccessTokenMailbox)
+			.where(eq(aiAccessTokenMailbox.tokenId, tokenId)).all();
+
+		await orm(c).delete(aiAccessTokenMailbox)
+			.where(eq(aiAccessTokenMailbox.tokenId, tokenId)).run();
+		try {
+			await orm(c).insert(aiAccessTokenMailbox).values(resolved.map(mailbox => ({
+				tokenId,
+				accountId: mailbox.accountId,
+				email: mailbox.email,
+				userId: mailbox.userId,
+			}))).run();
+		} catch (error) {
+			try {
+				if (previous.length > 0) {
+					await orm(c).insert(aiAccessTokenMailbox).values(previous.map(binding => ({
+						tokenId: binding.tokenId,
+						accountId: binding.accountId,
+						email: binding.email,
+						userId: binding.userId,
+					}))).run();
+				}
+			} catch (restoreError) {
+				console.error('[ai-access] mailbox restore failed', {
+					code: restoreError?.code || 'UNKNOWN',
+				});
+			}
+			throw error;
+		}
+
+		return await this.getToken(c, tokenId);
+	},
+
+	async deleteToken(c, tokenId) {
+		const row = await orm(c).select().from(aiAccessToken)
+			.where(eq(aiAccessToken.tokenId, tokenId)).get();
+		if (!row) {
+			throw new AiAccessError('token_not_found', 'Token not found', 404);
+		}
+
+		// 删除令牌、邮箱绑定与发送幂等账本；审计记录保留在 ai_access_audit。
+		await orm(c).delete(aiAccessTokenMailbox)
+			.where(eq(aiAccessTokenMailbox.tokenId, tokenId)).run();
+		await orm(c).delete(aiAccessIdempotency)
+			.where(eq(aiAccessIdempotency.tokenId, tokenId)).run();
+		await orm(c).delete(aiAccessToken)
+			.where(eq(aiAccessToken.tokenId, tokenId)).run();
+
+		return { id: tokenId, deleted: true };
 	},
 
 	parseBearer(c) {

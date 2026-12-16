@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 Hono、aiAccessService 的令牌管理与审计查询。
- * [OUTPUT]: 注册 /admin/ai-access 下的令牌创建、列表、撤销、审计与可绑定邮箱查询端点。
+ * [OUTPUT]: 注册 /admin/ai-access 下的令牌创建、列表、修改可管理邮箱、撤销、删除、审计与可绑定邮箱查询端点。
  * [POS]: 管理员发放外部 AI 令牌的控制面。所有路由在 JWT 之后再次校验管理员身份；明文令牌只在创建响应出现一次。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -90,6 +90,18 @@ app.post(`${BASE}/tokens`, adminRoute(async (c) => {
 app.post(`${BASE}/tokens/:id/revoke`, adminRoute(async (c) => {
 	const tokenId = positiveInt(c.req.param('id'), 'id');
 	return c.json(result.ok(await aiAccessService.revokeToken(c, tokenId)));
+}));
+
+app.put(`${BASE}/tokens/:id/mailboxes`, adminRoute(async (c) => {
+	const tokenId = positiveInt(c.req.param('id'), 'id');
+	const body = await readJson(c);
+	const updated = await aiAccessService.updateTokenMailboxes(c, tokenId, body.mailboxes);
+	return c.json(result.ok(updated));
+}));
+
+app.delete(`${BASE}/tokens/:id`, adminRoute(async (c) => {
+	const tokenId = positiveInt(c.req.param('id'), 'id');
+	return c.json(result.ok(await aiAccessService.deleteToken(c, tokenId)));
 }));
 
 app.get(`${BASE}/tokens/:id/audit`, adminRoute(async (c) => {

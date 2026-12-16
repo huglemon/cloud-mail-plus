@@ -1,6 +1,6 @@
 <!--
   [INPUT]: 依赖 @/request/ai-access.js、Element Plus 表单/表格、@/utils/day.js 时区格式化。
-  [OUTPUT]: 管理员的外部 AI 令牌页：发放、撤销、审计与无密钥的 MCP 安装引导。
+  [OUTPUT]: 管理员的外部 AI 令牌页：发放、修改可管理邮箱、撤销、删除、审计与无密钥的 MCP 安装引导。
   [POS]: 只有 permKeys 包含 '*' 的管理员可见；普通用户既无菜单也无路由。
   [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 -->
@@ -64,8 +64,14 @@
             <el-button link type="primary" size="small" @click="openAudit(token)">
               {{ $t('aiTokenAudit') }}
             </el-button>
+            <el-button link type="primary" size="small" :disabled="token.revoked" @click="openEditMailboxes(token)">
+              {{ $t('aiTokenEditMailboxes') }}
+            </el-button>
             <el-button link type="danger" size="small" :disabled="token.revoked" @click="revoke(token)">
               {{ $t('aiTokenRevoke') }}
+            </el-button>
+            <el-button link type="danger" size="small" @click="removeToken(token)">
+              {{ $t('aiTokenDelete') }}
             </el-button>
           </div>
         </div>
@@ -153,6 +159,42 @@
       </template>
     </el-dialog>
 
+    <el-dialog
+        v-model="editMailboxesVisible"
+        :title="$t('aiTokenEditMailboxesTitle')"
+        width="520px"
+        destroy-on-close
+        @closed="clearEditMailboxes"
+    >
+      <el-form label-position="top">
+        <el-form-item :label="$t('aiTokenMailboxes')" required>
+          <el-select
+              v-model="editMailboxForm.mailboxes"
+              multiple
+              filterable
+              remote
+              reserve-keyword
+              :remote-method="searchEditMailboxes"
+              :loading="editMailboxLoading"
+              :placeholder="$t('aiTokenMailboxPlaceholder')"
+              style="width: 100%"
+          >
+            <el-option
+                v-for="mailbox in editMailboxOptions"
+                :key="mailbox.accountId"
+                :label="mailbox.email"
+                :value="mailbox.email"
+            />
+          </el-select>
+          <div class="hint">{{ $t('aiTokenMailboxHint') }}</div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="editMailboxesVisible = false">{{ $t('cancel') }}</el-button>
+        <el-button type="primary" :loading="editMailboxSaving" @click="submitEditMailboxes">{{ $t('confirm') }}</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="mcpGuideVisible" :title="$t('aiMcpGuideTitle')" width="720px">
       <div>{{ $t('aiMcpChoose') }}</div>
       <el-radio-group v-model="mcpClient" class="mcp-client">
@@ -213,10 +255,12 @@ import {useSettingStore} from '@/store/setting.js'
 import {tzDayjs} from '@/utils/day.js'
 import {
   aiAccessCreateToken,
+  aiAccessDeleteToken,
   aiAccessMailboxes,
   aiAccessRevokeToken,
   aiAccessTokenAudit,
-  aiAccessTokens
+  aiAccessTokens,
+  aiAccessUpdateTokenMailboxes
 } from '@/request/ai-access.js'
 
 defineOptions({
@@ -234,6 +278,14 @@ const mailboxLoading = ref(false)
 const mailboxOptions = reactive([])
 const secretVisible = ref(false)
 const secret = ref('')
+const editMailboxesVisible = ref(false)
+const editMailboxSaving = ref(false)
+const editMailboxLoading = ref(false)
+const editMailboxOptions = reactive([])
+const editMailboxForm = reactive({
+  tokenId: null,
+  mailboxes: []
+})
 const mcpGuideVisible = ref(false)
 const mcpClient = ref('ChatGPT')
 const auditVisible = ref(false)
@@ -251,11 +303,13 @@ const form = reactive({
 })
 
 let mailboxSearchTimer = null
+let editMailboxSearchTimer = null
 
 loadTokens()
 
 onBeforeUnmount(() => {
   clearTimeout(mailboxSearchTimer)
+  clearTimeout(editMailboxSearchTimer)
   secret.value = ''
 })
 
@@ -263,6 +317,7 @@ onBeforeUnmount(() => {
 onDeactivated(() => {
   secretVisible.value = false
   secret.value = ''
+  editMailboxesVisible.value = false
 })
 
 function showError(error) {
@@ -350,6 +405,85 @@ async function submitCreate() {
 
 function clearSecret() {
   secret.value = ''
+}
+
+async function loadEditMailboxes(query = '') {
+  editMailboxLoading.value = true
+  try {
+    const list = await aiAccessMailboxes(query || undefined)
+    const byEmail = new Map()
+    for (const mailbox of list || []) byEmail.set(mailbox.email, mailbox)
+    for (const address of editMailboxForm.mailboxes) {
+      if (!byEmail.has(address)) {
+        byEmail.set(address, {accountId: `selected:${address}`, email: address})
+      }
+    }
+    editMailboxOptions.splice(0, editMailboxOptions.length, ...byEmail.values())
+  } catch (error) {
+    showError(error)
+  } finally {
+    editMailboxLoading.value = false
+  }
+}
+
+function searchEditMailboxes(query) {
+  clearTimeout(editMailboxSearchTimer)
+  editMailboxSearchTimer = setTimeout(() => loadEditMailboxes(query), 250)
+}
+
+function openEditMailboxes(token) {
+  if (token.revoked) return
+  editMailboxForm.tokenId = token.id
+  editMailboxForm.mailboxes = token.mailboxes.map(mailbox => mailbox.address)
+  editMailboxOptions.splice(0, editMailboxOptions.length,
+    ...token.mailboxes.map(mailbox => ({accountId: mailbox.accountId, email: mailbox.address})))
+  editMailboxesVisible.value = true
+  loadEditMailboxes()
+}
+
+function clearEditMailboxes() {
+  editMailboxForm.tokenId = null
+  editMailboxForm.mailboxes = []
+  editMailboxOptions.splice(0, editMailboxOptions.length)
+}
+
+async function submitEditMailboxes() {
+  if (!editMailboxForm.tokenId) return
+  if (editMailboxForm.mailboxes.length === 0) {
+    ElMessage({message: t('aiTokenMailboxRequired'), type: 'error', plain: true})
+    return
+  }
+  editMailboxSaving.value = true
+  try {
+    await aiAccessUpdateTokenMailboxes(editMailboxForm.tokenId, editMailboxForm.mailboxes)
+    editMailboxesVisible.value = false
+    await loadTokens()
+    ElMessage({message: t('aiTokenMailboxesUpdated'), type: 'success', plain: true})
+  } catch (error) {
+    showError(error)
+  } finally {
+    editMailboxSaving.value = false
+  }
+}
+
+function removeToken(token) {
+  ElMessageBox.confirm(
+      t('aiTokenDeleteConfirm', {name: token.name}),
+      t('aiTokenDelete'),
+      {
+        confirmButtonText: t('confirm'),
+        cancelButtonText: t('cancel'),
+        type: 'warning'
+      }
+  ).then(async () => {
+    try {
+      await aiAccessDeleteToken(token.id)
+      await loadTokens()
+      ElMessage({message: t('aiTokenDeleted'), type: 'success', plain: true})
+    } catch (error) {
+      showError(error)
+    }
+  }).catch(() => {})
 }
 
 async function copyText(text, successMessage) {
@@ -580,6 +714,7 @@ function formatTime(value) {
 
   .card-actions {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: 8px;
     border-top: 1px solid var(--el-border-color-lighter);

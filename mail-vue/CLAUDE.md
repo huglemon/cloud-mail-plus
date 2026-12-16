@@ -2,7 +2,7 @@
 > L2 | 父级: ../CLAUDE.md
 
 成员清单
-src/views/ai-access/index.vue: 管理员的外部 AI 令牌页。提供令牌发放、撤销、审计与 MCP 安装引导。
+src/views/ai-access/index.vue: 管理员的外部 AI 令牌页。提供令牌发放、修改可管理邮箱、撤销、删除、审计与 MCP 安装引导。
 src/request/ai-access.js: `/admin/ai-access` 的唯一 HTTP 入口；管理端点返回真实 4xx。
 src/perm/perm.js: 权限到路由映射；`'*'` 键只对管理员生效。
 src/layout/aside/index.vue: 侧边栏菜单；外部 AI 接入项使用 `v-perm="'*'"`。

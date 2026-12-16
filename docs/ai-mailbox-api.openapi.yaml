@@ -533,6 +533,79 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /admin/ai-access/tokens/{id}/mailboxes:
+    put:
+      tags: [Admin]
+      summary: Replace a token's managed mailboxes
+      description: Replaces the mailbox scope immediately. Revoked tokens cannot be modified.
+      operationId: adminUpdateTokenMailboxes
+      security:
+        - AdminJwt: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mailboxes]
+              properties:
+                mailboxes:
+                  type: array
+                  minItems: 1
+                  maxItems: 20
+                  items:
+                    type: string
+                    format: email
+      responses:
+        '200':
+          description: Updated token record
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /admin/ai-access/tokens/{id}:
+    delete:
+      tags: [Admin]
+      summary: Permanently delete a token
+      description: Deletes the token, mailbox bindings and send idempotency rows. Audit history is kept. The token stops working immediately.
+      operationId: adminDeleteToken
+      security:
+        - AdminJwt: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: Token deleted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessEnvelope'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
   /admin/ai-access/tokens/{id}/audit:
     get:
       tags: [Admin]
