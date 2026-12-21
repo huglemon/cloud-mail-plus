@@ -52,6 +52,7 @@ const emailService = {
 		timeSort = Number(timeSort);
 		accountId = Number(accountId);
 		allReceive = Number(allReceive);
+		type = Number(type);
 
 		if (size > 50) {
 			size = 50;
