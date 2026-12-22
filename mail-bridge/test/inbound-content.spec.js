@@ -47,4 +47,46 @@ describe('inbound content identity', () => {
 				.not.toEqual(await inboundContentIdentity(nested()));
 		},
 	);
+
+	it('decodes UTF-7 encoded headers deterministically and detects content changes', async () => {
+		const utf7Mime = (received, subjectWord, body = 'hello') => Buffer.from([
+			`Received: ${received}`,
+			'From: Tilda <no-reply@tilda.cc>',
+			'To: hi@charcoalgo.com',
+			'Message-ID: <utf7-dup@mx13.tildacdn.com>',
+			`Subject: Your website is ready, what are the further ${subjectWord}`,
+			'Content-Type: text/plain; charset=utf-8',
+			'',
+			body,
+		].join('\r\n'));
+
+		const first = await inboundContentIdentity(utf7Mime('hop-1', '=?UTF-7?Q?steps=3F?='));
+		const second = await inboundContentIdentity(utf7Mime('hop-2', '=?UTF-7?Q?steps=3F?='));
+		const plainUtf8 = await inboundContentIdentity(utf7Mime('hop-3', 'steps?'));
+		const altered = await inboundContentIdentity(utf7Mime('hop-4', '=?UTF-7?Q?steps=3F?=', 'changed'));
+
+		expect(first).toEqual(second);
+		expect(first).toEqual(plainUtf8);
+		expect(first).not.toEqual(altered);
+	});
+
+	it('falls back losslessly for unknown charsets without colliding distinct bodies', async () => {
+		const unknownMime = (body) => Buffer.from([
+			'From: sender@example.com',
+			'To: owner@charcoalgo.com',
+			'Message-ID: <unknown-cs@example.com>',
+			'Subject: =?x-unknown-999?Q?hello?=',
+			'Content-Type: text/plain; charset=x-unknown-999',
+			'',
+			body,
+		].join('\r\n'));
+
+		const a = await inboundContentIdentity(unknownMime('body-a'));
+		const aAgain = await inboundContentIdentity(unknownMime('body-a'));
+		const b = await inboundContentIdentity(unknownMime('body-b'));
+
+		expect(a).not.toBeNull();
+		expect(a).toEqual(aAgain);
+		expect(a).not.toEqual(b);
+	});
 });
