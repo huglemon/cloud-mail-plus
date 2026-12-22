@@ -169,7 +169,15 @@ export class SentClient {
 	}
 
 	async ensureInInbox({ account, idempotencyKey, rawMime = null, attempts = 5, delayMs = 300 }) {
-		const expected = rawMime ? await inboundContentIdentity(rawMime) : null;
+		let expectedLoaded = false;
+		let expected = null;
+		const loadExpected = async () => {
+			if (expectedLoaded) return expected;
+			expectedLoaded = true;
+			if (!rawMime) return null;
+			expected = await inboundContentIdentity(rawMime).catch(() => null);
+			return expected;
+		};
 		const client = this.clientFactory({
 			...this.connection,
 			auth: { user: `${account}%${this.impersonator}`, pass: this.password },
@@ -187,7 +195,7 @@ export class SentClient {
 				lock = await client.getMailboxLock(inboxPath);
 				try {
 					let inboxUids = await searchMarker(client, marker);
-					if (!inboxUids.length) inboxUids = await searchEquivalent(client, expected);
+					if (!inboxUids.length) inboxUids = await searchEquivalent(client, await loadExpected());
 					if (inboxUids.length > 0) {
 						return { found: true, uid: inboxUids.at(-1), mailbox: inboxPath, moved: false };
 					}
@@ -199,7 +207,7 @@ export class SentClient {
 				lock = await client.getMailboxLock(junkPath);
 				try {
 					let junkUids = await searchMarker(client, marker);
-					if (!junkUids.length) junkUids = await searchEquivalent(client, expected);
+					if (!junkUids.length) junkUids = await searchEquivalent(client, await loadExpected());
 					if (junkUids.length > 0) {
 						const uid = junkUids.at(-1);
 						await client.messageMove(uid, inboxPath, { uid: true });

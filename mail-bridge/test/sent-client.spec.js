@@ -137,4 +137,81 @@ describe('Stalwart Sent append', () => {
 		expect(fake.search.mock.calls.filter(([query]) => query.seq)
 			.every(([query]) => query.seq === '99951:100000')).toBe(true);
 	});
+
+	it('places a marked message with unsupported MIME charset (e.g. UTF-7) from Junk to INBOX without throwing', async () => {
+		const utf7Raw = Buffer.from([
+			'From: Tilda <no-reply@tilda.cc>',
+			'To: hi@charcoalgo.com',
+			'Message-ID: <utf7-case@mx13.tildacdn.com>',
+			'Subject: Your website is ready, what are the further =?UTF-7?Q?steps=3F?=',
+			'',
+			'hello',
+		].join('\r\n'));
+		let mailbox;
+		const fake = {
+			mailbox: { exists: 10 },
+			connect: vi.fn(),
+			list: vi.fn().mockResolvedValue([
+				{ path: 'INBOX', specialUse: '\\Inbox' },
+				{ path: 'Junk Mail', specialUse: '\\Junk' },
+			]),
+			getMailboxLock: vi.fn(async (path) => { mailbox = path; return { release: vi.fn() }; }),
+			search: vi.fn(async (criteria) => (
+				mailbox === 'Junk Mail' && criteria.header?.['X-Cloud-Mail-Idempotency'] ? [91] : []
+			)),
+			fetch: vi.fn(async function* () {}),
+			messageMove: vi.fn().mockResolvedValue(true),
+			logout: vi.fn(),
+		};
+		const client = new SentClient({
+			host: 'stalwart', impersonator: 'bridge@example.com', password: 'secret',
+			ledger: new OperationLedger(), clientFactory: () => fake,
+		});
+
+		await expect(client.ensureInInbox({
+			account: 'hi@charcoalgo.com',
+			idempotencyKey: 'inbound:utf7-case',
+			rawMime: utf7Raw,
+			attempts: 1,
+			delayMs: 0,
+		})).resolves.toMatchObject({ found: true, uid: 91, mailbox: 'INBOX', moved: true });
+		expect(fake.messageMove).toHaveBeenCalledWith(91, 'INBOX', { uid: true });
+	});
+
+	it('returns found=false rather than throwing when marker is absent and MIME charset is unsupported', async () => {
+		const utf7Raw = Buffer.from([
+			'From: Tilda <no-reply@tilda.cc>',
+			'To: hi@charcoalgo.com',
+			'Message-ID: <utf7-missing@mx13.tildacdn.com>',
+			'Subject: =?UTF-7?Q?steps=3F?=',
+			'',
+			'hello',
+		].join('\r\n'));
+		const fake = {
+			mailbox: { exists: 10 },
+			connect: vi.fn(),
+			list: vi.fn().mockResolvedValue([
+				{ path: 'INBOX', specialUse: '\\Inbox' },
+				{ path: 'Junk Mail', specialUse: '\\Junk' },
+			]),
+			getMailboxLock: vi.fn().mockResolvedValue({ release: vi.fn() }),
+			search: vi.fn().mockResolvedValue([]),
+			fetch: vi.fn(async function* () {}),
+			messageMove: vi.fn(),
+			logout: vi.fn(),
+		};
+		const client = new SentClient({
+			host: 'stalwart', impersonator: 'bridge@example.com', password: 'secret',
+			ledger: new OperationLedger(), clientFactory: () => fake,
+		});
+
+		await expect(client.ensureInInbox({
+			account: 'hi@charcoalgo.com',
+			idempotencyKey: 'inbound:utf7-missing',
+			rawMime: utf7Raw,
+			attempts: 1,
+			delayMs: 0,
+		})).resolves.toMatchObject({ found: false, uid: null, mailbox: 'INBOX', moved: false });
+		expect(fake.messageMove).not.toHaveBeenCalled();
+	});
 });
