@@ -4,6 +4,8 @@
 成员清单
 src/views/ai-access/index.vue: 管理员的外部 AI 令牌页。提供令牌发放、修改可管理邮箱、撤销、删除、审计与 MCP 安装引导。
 src/request/ai-access.js: `/admin/ai-access` 的唯一 HTTP 入口；管理端点返回真实 4xx。
+src/views/sync-alerts/index.vue: 管理员同步异常页；分级展示终态失败与重试中记录，支持核验后重放。
+src/request/sync-alerts.js: `/admin/sync-alerts` 的唯一 HTTP 入口；仅管理员路由可达。
 src/perm/perm.js: 权限到路由映射；`'*'` 键只对管理员生效。
 src/layout/aside/index.vue: 侧边栏菜单；外部 AI 接入项使用 `v-perm="'*'"`。
 src/layout/main/index.vue: keep-alive 白名单；新增页面必须加入 `ai-access`。

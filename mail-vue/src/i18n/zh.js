@@ -479,6 +479,25 @@ const zh = {
     aiActionDraftsRead: '读取草稿',
     aiActionDraftsUpdate: '修改草稿',
     aiActionDraftsSend: '发送草稿',
-    loadMore: '加载更多'
+    loadMore: '加载更多',
+    syncAlerts: '同步异常',
+    syncTerminalFailed: '终态失败',
+    syncRetryingBlocked: '重试/阻塞中',
+    syncRefresh: '刷新',
+    syncInboundTab: '收件同步异常',
+    syncSentTab: '发件同步异常',
+    syncMailbox: '邮箱',
+    syncSubject: '主题',
+    syncStatus: '状态',
+    syncUpdatedAt: '更新时间',
+    syncIdempotencyKey: '幂等键',
+    syncAttempts: '尝试',
+    syncReplayAction: '核验后重放',
+    syncEmpty: '当前无同步异常',
+    syncLoadFailed: '加载同步异常失败',
+    syncReplayQueued: '已重新入队，等待核验与同步',
+    syncReplayFailed: '重放失败',
+    syncReplayInboundConfirm: '确认将邮件 #{id} 重新入队进行核验与同步？',
+    syncReplaySentConfirm: '确认将该发件同步任务重新入队？'
 }
 export default zh

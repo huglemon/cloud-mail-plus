@@ -129,5 +129,14 @@ const routers = {
             name: 'ai-access',
             menu: true
         }
+    }, {
+        path: '/sync-alerts',
+        name: 'sync-alerts',
+        component: () => import('@/views/sync-alerts/index.vue'),
+        meta: {
+            title: 'syncAlerts',
+            name: 'sync-alerts',
+            menu: true
+        }
     }]
 }

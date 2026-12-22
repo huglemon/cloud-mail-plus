@@ -64,6 +64,11 @@
           <Icon icon="mdi:robot-outline" width="21" height="21" />
           <span class="menu-name" style="margin-left: 21px">{{$t('externalAiAccess')}}</span>
         </el-menu-item>
+        <el-menu-item @click="router.push({name: 'sync-alerts'})" index="sync-alerts" v-perm="'*'"
+                      :class="route.meta.name === 'sync-alerts' ? 'choose-item' : ''">
+          <Icon icon="mdi:sync-alert" width="21" height="21" />
+          <span class="menu-name" style="margin-left: 21px">{{$t('syncAlerts')}}</span>
+        </el-menu-item>
         <el-menu-item @click="router.push({name: 'sys-setting'})" index="sys-setting" v-perm="'setting:query'"
                       :class="route.meta.name === 'sys-setting' ? 'choose-item' : ''">
           <Icon icon="eos-icons:system-ok-outlined" width="18" height="18" style="margin-left: 2px" />

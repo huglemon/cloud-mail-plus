@@ -479,7 +479,26 @@ const en = {
     aiActionDraftsRead: 'Read draft',
     aiActionDraftsUpdate: 'Update draft',
     aiActionDraftsSend: 'Send draft',
-    loadMore: 'Load more'
+    loadMore: 'Load more',
+    syncAlerts: 'Sync Alerts',
+    syncTerminalFailed: 'Terminal Failed',
+    syncRetryingBlocked: 'Retrying / Blocked',
+    syncRefresh: 'Refresh',
+    syncInboundTab: 'Inbound Anomalies',
+    syncSentTab: 'Sent Anomalies',
+    syncMailbox: 'Mailbox',
+    syncSubject: 'Subject',
+    syncStatus: 'Status',
+    syncUpdatedAt: 'Updated At',
+    syncIdempotencyKey: 'Idempotency Key',
+    syncAttempts: 'Attempts',
+    syncReplayAction: 'Verify & Replay',
+    syncEmpty: 'No sync anomalies',
+    syncLoadFailed: 'Failed to load sync anomalies',
+    syncReplayQueued: 'Re-queued for verification and sync',
+    syncReplayFailed: 'Replay failed',
+    syncReplayInboundConfirm: 'Re-queue email #{id} for verification and sync?',
+    syncReplaySentConfirm: 'Re-queue this sent sync task?'
 }
 
 export default en
