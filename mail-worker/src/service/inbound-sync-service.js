@@ -13,7 +13,7 @@ const SYNC_STATUS = Object.freeze({
 });
 
 const ALLOWED_SYNC_TRANSITIONS = Object.freeze({
-	QUEUED: ['PENDING', 'BLOCKED_PRINCIPAL', 'QUEUED', 'RETRYING', 'SKIPPED'],
+	QUEUED: ['PENDING', 'BLOCKED_PRINCIPAL', 'QUEUED', 'RETRYING', 'SKIPPED', 'FAILED'],
 	RETRYING: ['PENDING', 'QUEUED', 'RETRYING'],
 	SYNCED: ['PENDING', 'QUEUED', 'RETRYING'],
 	FAILED: ['PENDING', 'QUEUED', 'RETRYING'],
@@ -252,10 +252,31 @@ export async function consumeInboundBatch(batch, env, { deliver = deliverInbound
 	}
 }
 
+/** 管理员显式触发单封异常邮件重新入队；绝不直接写 SYNCED，仍由 Bridge 核验后更新。 */
+export async function replayInboundSync(env, emailId) {
+	const normalizedId = normalizePositiveInteger(emailId, 'emailId');
+	const row = await selectEligibleEmail(env, { emailId: normalizedId });
+	if (!row) return { replayed: false, reason: 'EMAIL_NOT_FOUND', status: 404 };
+	if (row.syncStatus === SYNC_STATUS.SYNCED) {
+		return { replayed: false, reason: 'ALREADY_SYNCED', status: 409 };
+	}
+	const reason = skipReason(row);
+	if (reason) return { replayed: false, reason, status: 409 };
+	if (!env.INBOUND_SYNC_QUEUE?.send) {
+		return { replayed: false, reason: 'INBOUND_SYNC_QUEUE_NOT_CONFIGURED', status: 503 };
+	}
+	const message = inboundMessage(row);
+	await env.INBOUND_SYNC_QUEUE.send(message);
+	const updated = await setSyncState(env, row.emailId, SYNC_STATUS.QUEUED, '');
+	if (!updated) return { replayed: false, reason: 'STATE_TRANSITION_REJECTED', status: 409 };
+	return { replayed: true, emailId: row.emailId, status: SYNC_STATUS.QUEUED };
+}
+
 export { inboundMessage, parseInboundMessage, skipReason };
 
 export default {
 	consumeInboundBatch,
 	enqueueInboundSync,
 	recoverInboundSync,
+	replayInboundSync,
 };

@@ -62,7 +62,8 @@ const requirePerms = [
 	'/regKey/delete',
 	'/regKey/clearNotUse',
 	'/regKey/history',
-	'/admin/provisioning/reconcile'
+	'/admin/provisioning/reconcile',
+	'/admin/sync-alerts'
 ];
 
 const premKey = {

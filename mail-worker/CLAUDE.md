@@ -6,8 +6,8 @@ src/index.js: Worker 入口，分发 API、附件、静态资源、邮件、队�
 src/hono/webs.js: 全部 HTTP 路由的注册清单；新增 API 模块必须在此导入。
 src/hono/hono.js: Hono 单例、CORS 与全局错误信封。
 src/security/security.js: JWT 会话中间件；`/external` 前缀豁免，外部 AI API 自行验证 Bearer。
-src/api/: HTTP 路由层；`ai-access-api.js` 管理令牌，`ai-mailbox-api.js` 提供外部 AI 邮箱端点，`ai-mailbox-mcp-api.js` 提供无状态 MCP 端点。
-src/service/: 业务服务层；`ai-access-service.js` 令牌邮箱更新/删除与鉴权/审计，`ai-mailbox-service.js` 邮件与草稿，`ai-send-service.js` 幂等发送。
+src/api/: HTTP 路由层；`ai-access-api.js` 管理令牌，`ai-mailbox-api.js` 提供外部 AI 邮箱端点，`ai-mailbox-mcp-api.js` 提供无状态 MCP 端点，`sync-alert-admin-api.js` 提供管理员同步异常查询与队列重放。
+src/service/: 业务服务层；`ai-access-service.js` 令牌邮箱更新/删除与鉴权/审计，`ai-mailbox-service.js` 邮件与草稿，`ai-send-service.js` 幂等发送，`alert-service.js` 负责 DLQ 终态收敛与分级告警。
 src/mcp/: MCP 协议层；`ai-mailbox-mcp-server.js` 按请求构建 server，`ai-mailbox-tools.js` 声明工具、权限与 service 编排。
 src/entity/: Drizzle 表定义；`ai-access-token.js`、`ai-access-audit.js`、`ai-access-idempotency.js` 属于外部 AI 边界。
 src/init/: 幂等数据库迁移；`ai-access-schema.js` 由 `init.js` 的 v3_6DB 调用。

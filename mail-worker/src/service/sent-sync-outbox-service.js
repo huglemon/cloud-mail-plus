@@ -250,4 +250,26 @@ export async function recoverSentSync(env, { limit = 100 } = {}) {
 	return { recovered, failed };
 }
 
+export async function replaySentSync(env, idempotencyKey) {
+	const key = required(idempotencyKey, 'idempotencyKey');
+	if (!env?.db) return { replayed: false, reason: 'DB_NOT_CONFIGURED', status: 503 };
+	if (!env?.SENT_SYNC_QUEUE?.send) return { replayed: false, reason: 'SENT_SYNC_QUEUE_NOT_CONFIGURED', status: 503 };
+	await ensureSentSyncSchema(env.db);
+	const row = await selectRow(env, key);
+	if (!row) return { replayed: false, reason: 'SENT_SYNC_NOT_FOUND', status: 404 };
+	if (row.status === 'SYNCED') return { replayed: false, reason: 'ALREADY_SYNCED', status: 409 };
+	const message = messageFor(row);
+	await env.SENT_SYNC_QUEUE.send(message);
+	const result = await env.db.prepare(`UPDATE sent_sync_outbox
+		SET status = 'QUEUED', last_error = '', lease_token = NULL, lease_until = NULL,
+			update_time = CURRENT_TIMESTAMP
+		WHERE idempotency_key = ?
+			AND status IN ('PENDING', 'QUEUED', 'RETRYING', 'FAILED')`)
+		.bind(key).run();
+	if ((result?.meta?.changes ?? result?.changes ?? 0) !== 1) {
+		return { replayed: false, reason: 'STATE_TRANSITION_REJECTED', status: 409 };
+	}
+	return { replayed: true, idempotencyKey: key, status: 'QUEUED' };
+}
+
 export { messageFor as sentSyncMessage, parseMessage as parseSentSyncMessage };
