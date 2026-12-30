@@ -1,6 +1,6 @@
 <!--
 [INPUT]: 依赖账号请求、登录用户、邮箱与邮件状态。
-[OUTPUT]: 提供邮箱搜索、排序、分页、切换与设置入口。
+[OUTPUT]: 提供邮箱搜索、排序、分页、置顶、切换与设置入口。
 [POS]: 主布局的邮箱栏，按邮箱 ID 同步当前选择。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
 -->
@@ -24,6 +24,7 @@
         <el-card shadow="hover" class="item" :class="itemBg(item.accountId)" v-for="item in accounts" :key="item.accountId"
                  @click="changeAccount(item)">
           <div class="account" :title="item.email">
+            <Icon v-if="isPinned(item)" icon="fluent:pin-16-filled" class="pin" width="16" :aria-label="$t('pin')" role="img"/>
             {{ item.email }}
           </div>
           <div class="opt">
@@ -44,7 +45,9 @@
                     <el-dropdown-item v-if="item.mailAccessStatus === 'AVAILABLE'" @click="openMailClient(item)">{{ $t('mailClientSettings') }}</el-dropdown-item>
                     <el-dropdown-item v-if="hasPerm('email:send')" @click="openSetName(item)">{{ $t('rename') }}</el-dropdown-item>
                     <el-dropdown-item v-if="canForward" @click="openForward(item)">{{ $t('mailForwarding') }}</el-dropdown-item>
-                    <el-dropdown-item v-if="item.accountId !== userStore.user.account.accountId" @click="setAsTop(item)">{{ $t('pin') }}</el-dropdown-item>
+                    <el-dropdown-item v-if="item.accountId !== userStore.user.account.accountId" @click="setAsTop(item)">
+                      {{ $t(isPinned(item) ? 'unpin' : 'pin') }}
+                    </el-dropdown-item>
                     <el-dropdown-item v-if="item.accountId !== userStore.user.account.accountId && hasPerm('account:delete')"
                                       @click="remove(item)">{{ $t('delete') }}
                     </el-dropdown-item>
@@ -474,17 +477,25 @@ function add() {
   }, 100)
 }
 
+function isPinned(account) {
+  return account.accountId !== userStore.user.account.accountId && account.sort > 0
+}
+
 function setAsTop(account) {
-  accountSetAsTop(account.accountId).then(() => {
+  const pinned = !isPinned(account)
+  accountSetAsTop(account.accountId, pinned).then(() => {
     ElMessage({
       message: t('setSuccess'),
       type: 'success',
       plain: true,
     })
 
-    // 切回置顶顺序，让用户立即看到刚置顶的邮箱。
-    order.value = 'default'
-    saveOrder()
+    if (pinned) {
+      order.value = 'default'
+      saveOrder()
+    } else {
+      refresh()
+    }
   });
 }
 
@@ -691,6 +702,11 @@ path[fill="#ffdda1"] {
     margin-left: 10px;
     margin-right: 10px;
     cursor: pointer;
+
+    .pin {
+      color: var(--el-color-primary);
+      vertical-align: middle;
+    }
 
     .account {
       font-weight: 600;

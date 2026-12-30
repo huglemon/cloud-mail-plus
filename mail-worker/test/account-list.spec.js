@@ -1,7 +1,7 @@
 /**
  * [INPUT]: 依赖 accountService、内存 SQLite 与 D1 适配器。
- * [OUTPUT]: 验证邮箱排序、游标分页、搜索与用户隔离。
- * [POS]: account/list 服务层回归测试。
+ * [OUTPUT]: 验证邮箱置顶、排序、游标分页、搜索与用户隔离。
+ * [POS]: account/list 与 setAsTop 服务层回归测试。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -34,6 +34,57 @@ describe('accountService.list', () => {
 		`);
 	});
 	afterEach(() => sqlite.close());
+
+	describe('setAsTop', () => {
+		beforeEach(() => {
+			sqlite.exec(`
+				CREATE TABLE user (user_id INTEGER PRIMARY KEY, email TEXT, is_del INTEGER);
+				INSERT INTO user VALUES (7, 'z@a.test', 0);
+				UPDATE account SET sort = 10 WHERE account_id = 1;
+			`);
+		});
+
+		function sorts() {
+			return sqlite.prepare('SELECT sort FROM account ORDER BY account_id').pluck().all();
+		}
+
+		it('旧请求默认置顶，重复置顶不改变优先级，主邮箱始终在前', async () => {
+			await accountService.setAsTop(c, { accountId: '3' }, 7);
+			expect(sorts()).toEqual([11, 9, 10, 9, 10, 10]);
+			await accountService.setAsTop(c, { accountId: 3, pinned: true }, 7);
+			await accountService.setAsTop(c, { accountId: 2, pinned: true }, 7);
+			expect(sorts()).toEqual([11, 9, 10, 9, 10, 10]);
+		});
+
+		it('首次置顶分配主邮箱和目标邮箱的排序值', async () => {
+			sqlite.exec('UPDATE account SET sort = 0 WHERE user_id = 7 AND is_del = 0');
+			await accountService.setAsTop(c, { accountId: 4, pinned: true }, 7);
+			expect(sorts()).toEqual([2, 0, 0, 1, 10, 10]);
+		});
+
+		it('重复取消只清零目标邮箱，按默认排序回到普通邮箱区', async () => {
+			const params = { accountId: 2, pinned: false };
+			await accountService.setAsTop(c, params, 7);
+			await accountService.setAsTop(c, params, 7);
+			expect(sorts()).toEqual([10, 0, 0, 9, 10, 10]);
+			const rows = await accountService.list(c, { size: 4 }, 7);
+			expect(rows.map(row => row.accountId)).toEqual([1, 4, 2, 3]);
+		});
+
+		it.each([1, 5, 6, 99])('拒绝修改主邮箱、其他用户、软删除或不存在的邮箱 %i', async accountId => {
+			const before = sorts();
+			for (const pinned of [true, false]) {
+				await expect(accountService.setAsTop(c, { accountId, pinned }, 7)).rejects.toMatchObject({ code: 404 });
+			}
+			expect(sorts()).toEqual(before);
+		});
+
+		it('拒绝字符串布尔值，避免误置顶', async () => {
+			const before = sorts();
+			await expect(accountService.setAsTop(c, { accountId: 3, pinned: 'false' }, 7)).rejects.toMatchObject({ code: 400 });
+			expect(sorts()).toEqual(before);
+		});
+	});
 
 	it.each([
 		['default', [2, 4, 1, 3]],

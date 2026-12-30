@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖统一 HTTP 客户端访问 /account。
- * [OUTPUT]: 提供邮箱游标查询、增删、设置与客户端密码请求。
+ * [OUTPUT]: 提供邮箱游标查询、增删、置顶、设置与客户端密码请求。
  * [POS]: 邮箱列表与客户端配置的请求入口。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -30,8 +30,8 @@ export function accountSetAllReceive(accountId) {
     return http.put('/account/setAllReceive', {accountId})
 }
 
-export function accountSetAsTop(accountId) {
-    return http.put('/account/setAsTop', {accountId})
+export function accountSetAsTop(accountId, pinned = true) {
+    return http.put('/account/setAsTop', {accountId, pinned})
 }
 
 export function getMailAccess(accountId) {

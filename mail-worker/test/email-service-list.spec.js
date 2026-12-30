@@ -131,4 +131,16 @@ describe('emailService.list', () => {
 		fixture.sqlite.exec('DELETE FROM star WHERE email_id=103');
 		expect((await emailService.list(fixture.c, query, 7)).total).toBe(1);
 	});
+
+	it('跨页批量已读仅更新本人选中的未读收件，跳过删除、发件和其他用户', async () => {
+		const insert = fixture.sqlite.prepare('INSERT INTO email(email_id,user_id,account_id) VALUES (?,7,11)');
+		const ids = Array.from({ length: 120 }, (_, i) => 200 + i);
+		ids.forEach(id => insert.run(id));
+		fixture.sqlite.exec('UPDATE email SET is_del=1 WHERE email_id=200');
+		await emailService.read(fixture.c, { emailIds: [...ids,102,103] }, 7);
+		const read = fixture.sqlite.prepare('SELECT email_id FROM email WHERE unread=1 ORDER BY email_id').all();
+		expect(read.map(row => row.email_id)).toEqual([105, ...ids.slice(1)]);
+		await expect(emailService.read(fixture.c, { emailIds: [101,null] }, 7)).rejects.toMatchObject({code:400});
+		expect(fixture.sqlite.prepare('SELECT unread FROM email WHERE email_id=101').get().unread).toBe(0);
+	});
 });

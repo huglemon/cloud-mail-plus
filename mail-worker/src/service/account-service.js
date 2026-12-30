@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 D1、邮箱实体、用户权限与邮箱生命周期服务。
- * [OUTPUT]: 导出 accountService，提供邮箱查询、配置与生命周期操作。
+ * [OUTPUT]: 导出 accountService，提供邮箱查询、置顶、配置与生命周期操作。
  * [POS]: account-api 的业务入口，按用户隔离邮箱列表。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -374,13 +374,36 @@ const accountService = {
 	},
 
 	async setAsTop(c, params, userId) {
-		const { accountId } = params;
-		console.log(accountId);
-		const userRow = await userService.selectById(c, userId);
-		const mainAccountRow = await accountService.selectByEmailIncludeDel(c, userRow.email);
-		let mainSort = mainAccountRow.sort === 0 ? 2 : mainAccountRow.sort + 1;
-		await orm(c).update(account).set({ sort: mainSort }).where(eq(account.email, userRow.email )).run();
-		await orm(c).update(account).set({ sort: mainSort - 1 }).where(and(eq(account.accountId, accountId),eq(account.userId,userId))).run();
+		const { accountId, pinned = true } = params ?? {};
+		if (typeof pinned !== 'boolean') throw new BizError('Invalid pinned value', 400);
+		if (!['string', 'number'].includes(typeof accountId) || !Number.isSafeInteger(Number(accountId)) || Number(accountId) <= 0) {
+			throw new BizError(t('noUserAccount'), 404);
+		}
+
+		// 固定写入前的排序快照，避免并发置顶分配相同位置或只更新主邮箱。
+		const { results } = await c.env.db.prepare(`
+			WITH target AS MATERIALIZED (
+				SELECT a.account_id AS id, a.sort AS old_sort, m.account_id AS main_id,
+					? AS pinned, u.user_id AS owner_id
+				FROM user u
+				JOIN account m ON m.user_id = u.user_id AND m.email = u.email COLLATE NOCASE AND m.is_del = 0
+				JOIN account a ON a.user_id = u.user_id AND a.is_del = 0 AND a.account_id <> m.account_id
+				WHERE u.user_id = ? AND u.is_del = 0 AND a.account_id = ?
+			), placement AS MATERIALIZED (
+				SELECT target.*, CASE WHEN pinned AND old_sort = 0 THEN (
+					SELECT MAX(sort) + 1 FROM account
+					WHERE user_id = owner_id AND is_del = 0 AND account_id <> main_id
+				) END AS next_sort FROM target
+			)
+			UPDATE account SET sort = CASE
+				WHEN account_id = main_id THEN next_sort + 1
+				WHEN pinned THEN COALESCE(next_sort, old_sort)
+				ELSE 0 END
+			FROM placement
+			WHERE account_id = id OR (account_id = main_id AND next_sort IS NOT NULL)
+			RETURNING account_id
+		`).bind(Number(pinned), userId, Number(accountId)).all();
+		if (!results.length) throw new BizError(t('noUserAccount'), 404);
 	}
 };
 

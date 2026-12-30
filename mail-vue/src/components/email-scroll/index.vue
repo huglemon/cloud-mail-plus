@@ -1,5 +1,5 @@
 <!--
-[INPUT]: 邮件分页请求、操作回调、VueUse 虚拟列表与窗口监听。
+[INPUT]: 邮件分页请求、ReadAction、readScope 与 VueUse 虚拟列表。
 [OUTPUT]: 提供邮件滚动、勾选、批量操作和增量插入。
 [POS]: 收件、已发送、星标、草稿和管理列表共用的视图。
 [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
@@ -31,9 +31,8 @@
                 v-if="getSelectedMailsIds().length > 0"
                 @click="handleBatchExport"/>
         </el-tooltip>
-        <Icon v-perm="'email:delete'" class="icon delete" icon="fluent:mail-read-20-regular" width="21" height="21"
-              v-if="getSelectedMailsIds().length > 0 && showUnread"
-              @click="handleRead"/>
+        <ReadAction v-if="showUnread" :scope="readTargets" :disabled="loading"
+                    :submit="props.emailRead" @read="localRead"/>
       </div>
 
       <div class="header-right">
@@ -168,7 +167,7 @@
     >
       <template #dropdown>
         <el-dropdown-menu>
-          <el-dropdown-item v-if="['email'].includes(props.type)" @click="emailRead(rightClickEmail.emailId)" >
+          <el-dropdown-item v-if="isUnread(rightClickEmail)" @click="emailRead(rightClickEmail.emailId)" >
             <template #default>
               <div class="right-dropdown-item">
                 <Icon icon="fluent:mail-read-20-regular" width="20" height="20" />
@@ -239,6 +238,8 @@
 </template>
 
 <script setup>
+import ReadAction from './ReadAction.vue'
+import { isUnreadMail, readScope } from './read-scope.js'
 import {Icon} from "@iconify/vue";
 import skeletonBlock from "@/components/email-scroll/skeleton/index.vue"
 import {computed, onActivated, reactive, ref, watch, nextTick, onMounted, onUnmounted } from "vue";
@@ -320,6 +321,7 @@ const isIndeterminate = ref(false);
 const scroll = ref(null)
 const firstLoad = ref(true)
 let scrollTop = 0
+const currentPage = ref(0)
 const latestEmail = ref(null)
 const scrollbarRef = ref(null)
 let reqLock = false
@@ -392,7 +394,12 @@ useEventListener(window, 'resize', () => {
 })
 
 function onScroll(e) {
-  scrollTop = e.target.scrollTop;
+  const { scrollHeight, clientHeight } = e.target
+  scrollTop = e.target.scrollTop
+  // 以顶部邮件所在页为准。末页不足一屏时，滑到底即可选中末页。
+  const atEnd = scrollTop > 0 && scrollTop + clientHeight >= scrollHeight - 1
+  const index = atEnd ? emailList.length - 1 : Math.floor(scrollTop / itemHeight.value)
+  currentPage.value = Math.max(0, Math.floor(index / queryParam.size))
 }
 
 const { arrivedState } = useScroll(scrollbarRef, {
@@ -594,7 +601,7 @@ function cleanSpace(text) {
 }
 
 function isUnread(item) {
-  return props.showUnread && item.type !== 1 && item.unread === EmailUnreadEnum.UNREAD
+  return props.showUnread && isUnreadMail(item)
 }
 
 function starChange(email) {
@@ -628,25 +635,23 @@ function changeAccountShow() {
   uiStore.accountShow = !uiStore.accountShow;
 }
 
-const handleRead = () => {
-  const emailIds = getSelectedMailsIds();
-  props.emailRead(emailIds);
-  localRead(emailIds);
-}
+const readTargets = computed(() => {
+  const last = Math.max(0, Math.ceil(emailList.length / queryParam.size) - 1)
+  return readScope(emailList, Math.min(currentPage.value, last), queryParam.size)
+})
 
-function emailRead(emailId) {
-  props.emailRead([emailId])
-  localRead([emailId]);
+async function emailRead(emailId) {
+  await props.emailRead([emailId])
+  localRead([emailId])
 }
 
 function localRead(emailIds) {
-  emailIds.forEach(emailId => {
-    const index = emailList.findIndex(email => email.emailId === emailId);
-    if (index > -1) {
-      emailList[index].unread = EmailUnreadEnum.READ;
-      emailList[index].checked = false;
-    }
-  })
+  const ids = new Set(emailIds)
+  for (const item of emailList) {
+    if (!ids.has(item.emailId)) continue
+    item.unread = EmailUnreadEnum.READ
+    item.checked = false
+  }
 }
 
 function rightDelete(emailId) {
@@ -869,6 +874,7 @@ function getEmailList(refresh = false) {
     emailId = 0
     loading.value = true
     scrollTop = 0
+    currentPage.value = 0
   }
 
   if (emailList.length === 0) {

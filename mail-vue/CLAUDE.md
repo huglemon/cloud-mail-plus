@@ -2,12 +2,15 @@
 > L2 | 父级: ../CLAUDE.md
 
 成员清单
-src/layout/account/index.vue: 中间邮箱栏，提供地址搜索、排序、分页和邮箱设置。
+src/layout/account/index.vue: 中间邮箱栏，提供地址搜索、排序、置顶切换、分页和邮箱设置。
 src/request/account.js: 邮箱列表游标、搜索、排序和邮箱设置的 HTTP 请求。
 src/views/email/index.vue: 分类收件箱与当前邮箱星标，按邮箱和类别切换列表与增量轮询。
 src/views/send/index.vue: 已发送邮件列表与星标操作。
 src/utils/mail-recipient.js: 已发送与星标列表共用的收件人地址格式化函数。
-src/components/email-scroll/index.vue: 虚拟邮件列表、勾选与批量操作。
+src/components/email-scroll/index.vue: 虚拟邮件列表、当前页定位、勾选与批量操作。
+src/components/email-scroll/ReadAction.vue: 确认已读目标并提交指定邮件。
+src/components/email-scroll/read-scope.js: 计算勾选或当前页中的未读收件。
+src/components/email-scroll/read-scope.test.js: 验证已读范围与确认快照。
 src/store/email.js: 详情、星标和列表联动状态。
 src/views/content/index.vue: 邮件详情，用户邮箱展示往来邮件入口。
 src/views/content/EmailThread.vue: 会话目录、当前邮件标记与按需展开正文。

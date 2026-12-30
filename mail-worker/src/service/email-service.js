@@ -928,7 +928,18 @@ const emailService = {
 
 	async read(c, params, userId) {
 		const { emailIds } = params;
-		await orm(c).update(email).set({ unread: emailConst.unread.READ }).where(and(eq(email.userId, userId), inArray(email.emailId, emailIds)));
+		if (!Array.isArray(emailIds) || !emailIds.every(id => Number.isSafeInteger(id) && id > 0)) {
+			throw new BizError('Invalid emailIds', 400);
+		}
+		if (!emailIds.length) return;
+		// 跨页勾选可能超过 D1 的绑定参数限制，单次原子更新只使用一个 ID 数组参数。
+		await orm(c).update(email).set({ unread: emailConst.unread.READ }).where(and(
+			eq(email.userId, userId),
+			eq(email.isDel, isDel.NORMAL),
+			eq(email.type, emailConst.type.RECEIVE),
+			eq(email.unread, emailConst.unread.UNREAD),
+			sql`${email.emailId} IN (SELECT value FROM json_each(${JSON.stringify(emailIds)}))`
+		));
 	},
 
 	// --- AI agent helpers (draft + send + delete primitives) ---
