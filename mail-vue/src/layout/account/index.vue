@@ -27,10 +27,12 @@
             {{ item.email }}
           </div>
           <div class="opt">
-            <div class="send-email" @click.stop>
-              <Icon @click="setAllReceive(item)" v-if="!item.allReceive" icon="eva:email-fill" width="22" height="22" color="#fccb1a"/>
-              <Icon @click="setAllReceive(item)" v-else icon="flat-color-icons:folder" width="22" height="22" color="#23c4f1" />
-            </div>
+            <el-tooltip :content="scopeHint(item)" placement="top" :show-after="250">
+              <button type="button" class="send-email" :aria-label="scopeHint(item)" @click.stop="setAllReceive(item)">
+                <Icon v-if="!item.allReceive" icon="eva:email-fill" width="22" height="22" color="#fccb1a"/>
+                <Icon v-else icon="flat-color-icons:folder" width="22" height="22" color="#23c4f1"/>
+              </button>
+            </el-tooltip>
             <div class="settings" @click.stop>
               <Icon icon="fluent-color:clipboard-24" width="22" height="22" @click.stop="copyAccount(item.email)"/>
               <Icon icon="fluent:settings-24-filled" width="21" height="21" color="#909399"
@@ -318,6 +320,10 @@ function saveForward() {
   }).finally(() => {
     forwardLoading.value = false
   })
+}
+
+function scopeHint(item) {
+  return t(item.allReceive ? 'allMailboxesHint' : 'singleMailboxHint')
 }
 
 function setAllReceive(account) {
@@ -707,6 +713,10 @@ path[fill="#ffdda1"] {
       }
 
       .send-email {
+        padding: 0;
+        border: 0;
+        background: transparent;
+        cursor: pointer;
         display: flex;
         align-items: center;
       }

@@ -5,6 +5,8 @@
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 const zh = {
+    singleMailboxHint: '仅显示当前邮箱，点击查看全部邮箱',
+    allMailboxesHint: '显示全部邮箱，点击仅查看当前邮箱',
     accountOrder: '邮箱排序',
     accountOrderDefault: '默认置顶顺序',
     accountOrderEmailAsc: '邮箱 A–Z',

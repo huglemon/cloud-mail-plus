@@ -5,6 +5,8 @@
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 const en = {
+    singleMailboxHint: 'Showing this mailbox only. Click to view all mailboxes.',
+    allMailboxesHint: 'Showing all mailboxes. Click to view this mailbox only.',
     accountOrder: 'Sort mailboxes',
     accountOrderDefault: 'Default (pinned)',
     accountOrderEmailAsc: 'Email A–Z',
