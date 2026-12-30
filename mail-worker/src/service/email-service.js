@@ -289,7 +289,7 @@ const emailService = {
 		if (sendType === 'reply') {
 
 			if (emailId) {
-				emailRow = await this.selectById(c, emailId);
+				emailRow = await this.detail(c, emailId, userId);
 
 				if (!emailRow) {
 					throw new BizError(t('notExistEmailReply'));
@@ -385,7 +385,8 @@ const emailService = {
 		emailData.type = emailConst.type.SEND;
 		emailData.userId = userId;
 		emailData.resendEmailId = data?.id;
-		emailData.messageId = normalizeProviderMessageId(
+		// 站内邮件不经过投递商，收发两份副本共享同一标识。
+		emailData.messageId = allInternal ? `<${crypto.randomUUID()}@${domain}>` : normalizeProviderMessageId(
 			cfDeliveries.find(item => item?.ok && item?.messageId)?.messageId,
 		);
 

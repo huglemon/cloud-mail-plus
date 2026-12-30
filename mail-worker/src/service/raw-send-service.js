@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: Bridge 原始 MIME、PostalMime、Cloudflare 投递与 D1/R2。
+ * [OUTPUT]: 验证请求、幂等投递并归档邮件、回复引用和附件。
+ * [POS]: 外部 SMTP 客户端的投递入口服务。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
 import PostalMime from 'postal-mime';
 import { parseHTML } from 'linkedom';
 
@@ -263,10 +269,10 @@ async function archiveSent({ env, stored, parsed, sender, recipients, archiveKey
 	await env.db.prepare(`
 		INSERT OR IGNORE INTO email (
 			send_email, name, account_id, user_id, subject, text, content,
-			cc, bcc, recipient, to_email, message_id, envelope_from,
+			cc, bcc, recipient, to_email, message_id, in_reply_to, relation, envelope_from,
 			type, status, raw_key, source_key, ingest_state,
 			stalwart_sync_status, post_receive_state, is_del
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 'COMPLETE', 'SKIPPED', 'COMPLETE', ?)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 'COMPLETE', 'SKIPPED', 'COMPLETE', ?)
 	`).bind(
 		sender.email,
 		parsed?.from?.name || '',
@@ -280,6 +286,8 @@ async function archiveSent({ env, stored, parsed, sender, recipients, archiveKey
 		recipientJson,
 		recipients[0],
 		messageId || parsed?.messageId || '',
+		parsed?.inReplyTo || '',
+		parsed?.references || '',
 		sender.email,
 		emailConst.status.SENT,
 		stored.rawKey,

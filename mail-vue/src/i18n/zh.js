@@ -1,4 +1,17 @@
+/**
+ * [INPUT]: Webmail 界面文案键。
+ * [OUTPUT]: zh 语言资源。
+ * [POS]: Vue I18n 的界面翻译词典。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
 const zh = {
+    mailThread: '往来邮件',
+    threadCurrent: '当前邮件',
+    threadEmpty: '未找到其他往来邮件。',
+    threadLoading: '正在加载…',
+    threadRetry: '加载失败，点击重试',
+    threadNoText: '无文字正文',
+    threadReceived: '已收到',
     inbox: '收件箱',
     drafts: '草稿箱',
     sent: '已发送',

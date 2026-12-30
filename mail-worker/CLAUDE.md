@@ -2,6 +2,12 @@
 > L2 | 父级: ../CLAUDE.md
 
 成员清单
+src/api/email-api.js: 用户邮件路由，按登录用户读取会话目录和正文。
+src/service/email-thread-service.js: 按邮箱和邮件引用查询往来邮件，按需返回纯文本。
+src/service/email-service.js: Webmail 发送、站内共享标识与回复目标校验。
+src/service/raw-send-service.js: SMTP 原始邮件投递与回复头归档。
+test/email-thread.spec.js: 会话匹配、隔离和正文回归测试。
+test/raw-send-api.spec.js: SMTP 投递与归档回归测试。
 src/index.js: Worker 入口，分发 API、附件、静态资源、邮件、队列与定时任务。
 src/hono/webs.js: 全部 HTTP 路由的注册清单；新增 API 模块必须在此导入。
 src/hono/hono.js: Hono 单例、CORS 与全局错误信封。

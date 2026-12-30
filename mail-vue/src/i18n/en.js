@@ -1,4 +1,17 @@
+/**
+ * [INPUT]: Webmail 界面文案键。
+ * [OUTPUT]: en 语言资源。
+ * [POS]: Vue I18n 的界面翻译词典。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
 const en = {
+    mailThread: 'Conversation',
+    threadCurrent: 'Current message',
+    threadEmpty: 'No other messages in this conversation.',
+    threadLoading: 'Loading…',
+    threadRetry: 'Could not load. Retry',
+    threadNoText: 'No text content',
+    threadReceived: 'Received',
     inbox: 'Inbox',
     drafts: 'Drafts',
     sent: 'Sent',

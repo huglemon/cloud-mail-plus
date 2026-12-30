@@ -1,3 +1,10 @@
+/**
+ * [INPUT]: Hono、登录用户上下文、邮件读写与会话服务。
+ * [OUTPUT]: 注册 Webmail 邮件、会话、附件与导出路由。
+ * [POS]: 用户邮箱的 HTTP 入口。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
+import { listThread, threadText } from '../service/email-thread-service';
 import app from '../hono/hono';
 import emailService from '../service/email-service';
 import result from '../model/result';
@@ -9,6 +16,14 @@ import { buildZip } from '../utils/zip-utils';
 import orm from '../entity/orm';
 import email from '../entity/email';
 import { eq, and, inArray } from 'drizzle-orm';
+
+app.get('/email/thread', async c => {
+	const emailId = Number(c.req.query('emailId'));
+	if (!Number.isSafeInteger(emailId) || emailId <= 0) return c.json(result.fail('Invalid emailId'));
+	const query = c.req.query('body') === '1' ? threadText : listThread;
+	const data = await query(c.env.db, userContext.getUserId(c), emailId);
+	return c.json(data === null ? result.fail('Email not found') : result.ok(data));
+});
 
 app.get('/email/list', async (c) => {
 	const data = await emailService.list(c, c.req.query(), userContext.getUserId(c));

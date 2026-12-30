@@ -262,6 +262,18 @@ describe.sequential('Bridge raw-send Worker API', () => {
 		expect(archived.source_key).toMatch(/^outbound:/);
 	});
 
+	it('preserves reply headers in the Sent archive', async () => {
+		await sendRawMime({
+			env: fixture.env,
+			rawMime: rawMime({ extraFrom: 'In-Reply-To: <parent@test>\r\nReferences: <root@test> <parent@test>' }),
+			envelopeFrom: FROM,
+			recipients: [TO],
+			idempotencyKey: 'smtp:reply:rcpt-1',
+		});
+		expect(fixture.sqlite.prepare('SELECT in_reply_to, relation FROM email').get())
+			.toEqual({ in_reply_to: '<parent@test>', relation: '<root@test> <parent@test>' });
+	});
+
 	it('treats an identical retry as duplicate without sending or archiving twice', async () => {
 		const input = {
 			env: fixture.env,

@@ -1,3 +1,9 @@
+<!--
+[INPUT]: 邮件状态、正文渲染器、会话组件与邮件操作接口。
+[OUTPUT]: 邮件详情页，提供阅读、回复、翻译和会话浏览。
+[POS]: 收件箱、已发送、星标和管理列表的详情入口。
+[PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+-->
 <template>
   <div class="box">
     <div class="header-actions">
@@ -31,6 +37,7 @@
         <div class="email-title">
           {{ displaySubject }}
         </div>
+        <EmailThread v-if="emailStore.contentData.delType === 'logic'" :key="email.emailId" :email-id="email.emailId" />
         <div class="content">
           <div class="email-info">
             <div>
@@ -98,6 +105,7 @@
   </div>
 </template>
 <script setup>
+import EmailThread from './EmailThread.vue'
 import ShadowHtml from '@/components/shadow-html/index.vue'
 import {reactive, ref, computed, watch, onMounted, onUnmounted} from "vue";
 import {useRouter} from 'vue-router'

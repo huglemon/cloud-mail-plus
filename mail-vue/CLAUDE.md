@@ -2,6 +2,9 @@
 > L2 | 父级: ../CLAUDE.md
 
 成员清单
+src/views/content/index.vue: 邮件详情，用户邮箱展示往来邮件入口。
+src/views/content/EmailThread.vue: 会话目录、当前邮件标记与按需展开正文。
+src/request/email.js: 邮件读写、会话目录与单封正文请求。
 src/views/ai-access/index.vue: 管理员的外部 AI 令牌页。提供令牌发放、修改可管理邮箱、撤销、删除、审计与 MCP 安装引导。
 src/request/ai-access.js: `/admin/ai-access` 的唯一 HTTP 入口；管理端点返回真实 4xx。
 src/views/sync-alerts/index.vue: 管理员同步异常页；分级展示终态失败与重试中记录，支持核验后重放。

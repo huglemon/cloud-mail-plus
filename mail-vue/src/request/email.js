@@ -1,4 +1,18 @@
+/**
+ * [INPUT]: 共享 HTTP 客户端与导出凭据。
+ * [OUTPUT]: 邮件列表、会话、读写与导出请求。
+ * [POS]: Webmail 用户邮件请求入口。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
 import http from '@/axios/index.js';
+
+export function emailThread(emailId) {
+    return http.get('/email/thread', {params: {emailId}})
+}
+
+export function emailThreadText(emailId) {
+    return http.get('/email/thread', {params: {emailId, body: 1}})
+}
 
 export function emailList(accountId, allReceive, emailId, timeSort, size, type) {
     return http.get('/email/list', {params: {accountId, allReceive, emailId, timeSort, size, type}})
