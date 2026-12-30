@@ -1,7 +1,13 @@
+/**
+ * [INPUT]: 依赖统一 HTTP 客户端访问 /account。
+ * [OUTPUT]: 提供邮箱游标查询、增删、设置与客户端密码请求。
+ * [POS]: 邮箱列表与客户端配置的请求入口。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
 import http from '@/axios/index.js'
 
-export function accountList(accountId, size, lastSort) {
-    return http.get('/account/list', {params: {accountId, size, lastSort}});
+export function accountList(accountId, size, lastSort, order = 'default', keyword = '', lastValue) {
+    return http.get('/account/list', {params: {accountId, size, lastSort, order, keyword, lastValue}});
 }
 
 export function accountAdd(email,token) {

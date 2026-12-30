@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: 依赖 D1、邮箱实体、用户权限与邮箱生命周期服务。
+ * [OUTPUT]: 导出 accountService，提供邮箱查询、配置与生命周期操作。
+ * [POS]: account-api 的业务入口，按用户隔离邮箱列表。
+ * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+ */
 import BizError from '../error/biz-error';
 import verifyUtils from '../utils/verify-utils';
 import emailUtils from '../utils/email-utils';
@@ -29,6 +35,47 @@ async function dispatchProvisioning(c, lifecycle) {
 		// D1 outbox 已持久化，定时恢复任务会重新投递；HTTP 请求无需回滚成功的本地事务。
 		console.error(`[provisioning] queue dispatch failed job=${lifecycle.provisioning.jobId}`);
 		return { ...lifecycle, queueDispatched: false };
+	}
+}
+
+function accountPage({ order, accountId, lastSort, lastValue }) {
+	const id = Number(accountId);
+	const hasCursor = Number.isSafeInteger(id) && id > 0;
+	const key = account.accountId;
+	const email = sql`${account.email} COLLATE NOCASE`;
+	const value = hasCursor && lastValue;
+	// 元组比较与 ORDER BY 共用排序键，邮箱大小写相同时用主键消除歧义。
+	switch (order) {
+		case 'emailAsc':
+			return {
+				orderBy: [asc(email), asc(key)],
+				after: value ? sql`(${email}, ${key}) > (${value}, ${id})` : undefined,
+			};
+		case 'emailDesc':
+			return {
+				orderBy: [desc(email), desc(key)],
+				after: value ? sql`(${email}, ${key}) < (${value}, ${id})` : undefined,
+			};
+		case 'domain': {
+			const domain = sql`substr(${account.email}, instr(${account.email}, '@') + 1) COLLATE NOCASE`;
+			return {
+				orderBy: [asc(domain), asc(email), asc(key)],
+				after: value ? sql`(${domain}, ${email}, ${key}) >
+					(${value.slice(value.indexOf('@') + 1)}, ${value}, ${id})` : undefined,
+			};
+		}
+		case 'newest':
+			return { orderBy: [desc(key)], after: hasCursor ? lt(key, id) : undefined };
+		default: {
+			const sort = Number(lastSort);
+			return {
+				orderBy: [desc(account.sort), asc(key)],
+				after: hasCursor && Number.isFinite(sort) ? or(
+					lt(account.sort, sort),
+					and(eq(account.sort, sort), gt(key, id)),
+				) : undefined,
+			};
+		}
 	}
 }
 
@@ -128,24 +175,9 @@ const accountService = {
 	},
 
 	list(c, params, userId) {
-
-		let { accountId, size, lastSort } = params;
-
-		accountId = Number(accountId);
-		size = Number(size);
-		lastSort = Number(lastSort);
-
-		if (size > 30) {
-			size = 30;
-		}
-
-		if (!accountId) {
-			accountId = 0;
-		}
-
-		if(Number.isNaN(lastSort)) {
-			lastSort = 9999999999;
-		}
+		const { orderBy, after } = accountPage(params);
+		const keyword = params.keyword?.trim();
+		const size = Math.min(30, Math.max(1, Math.trunc(Number(params.size)) || 30));
 
 		return orm(c).select({
 			...getTableColumns(account),
@@ -163,19 +195,13 @@ const accountService = {
 			END`.mapWith(String),
 		}).from(account)
 			.leftJoin(mailPrincipalLink, eq(mailPrincipalLink.accountId, account.accountId))
-			.where(
-			and(
+			.where(and(
 				eq(account.userId, userId),
 				eq(account.isDel, isDel.NORMAL),
-					or(
-						lt(account.sort, lastSort),
-						and(
-							eq(account.sort, lastSort),
-							gt(account.accountId, accountId)
-						)
-					))
-				)
-			.orderBy(desc(account.sort), asc(account.accountId))
+				keyword ? sql`instr(lower(${account.email}), lower(${keyword})) > 0` : undefined,
+				after,
+			))
+			.orderBy(...orderBy)
 			.limit(size)
 			.all();
 	},

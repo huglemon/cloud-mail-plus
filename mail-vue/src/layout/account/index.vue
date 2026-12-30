@@ -1,14 +1,29 @@
+<!--
+[INPUT]: 依赖账号请求、登录用户、邮箱与邮件状态。
+[OUTPUT]: 提供邮箱搜索、排序、分页、切换与设置入口。
+[POS]: 主布局的邮箱栏，按邮箱 ID 同步当前选择。
+[PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+-->
 <template>
   <div class="account-box">
     <div class="head-opt">
       <Icon v-perm="'account:add'" class="icon add" icon="ion:add-outline" width="23" height="23" @click="add"/>
       <Icon class="icon refresh" icon="ion:reload" width="18" height="18" @click="refresh"/>
+      <el-select v-model="order" class="account-order" size="small" :aria-label="$t('accountOrder')" @change="saveOrder">
+        <el-option v-for="(label, value) in orderLabels" :key="value" :value="value" :label="$t(label)"/>
+      </el-select>
+    </div>
+    <div class="account-search">
+      <el-input v-model="keyword" clearable :placeholder="$t('accountSearchPlaceholder')"
+                :aria-label="$t('accountSearchPlaceholder')" @input="search" @keyup.enter="refresh">
+        <template #prefix><Icon icon="ion:search-outline" width="16"/></template>
+      </el-input>
     </div>
     <el-scrollbar class="scrollbar" ref="scrollbarRef">
       <div v-infinite-scroll="getAccountList" :infinite-scroll-distance="600" :infinite-scroll-immediate="false">
-        <el-card class="item" :class="itemBg(item.accountId)" v-for="(item, index) in accounts" :key="item.accountId"
+        <el-card shadow="hover" class="item" :class="itemBg(item.accountId)" v-for="item in accounts" :key="item.accountId"
                  @click="changeAccount(item)">
-          <div class="account">
+          <div class="account" :title="item.email">
             {{ item.email }}
           </div>
           <div class="opt">
@@ -27,7 +42,7 @@
                     <el-dropdown-item v-if="item.mailAccessStatus === 'AVAILABLE'" @click="openMailClient(item)">{{ $t('mailClientSettings') }}</el-dropdown-item>
                     <el-dropdown-item v-if="hasPerm('email:send')" @click="openSetName(item)">{{ $t('rename') }}</el-dropdown-item>
                     <el-dropdown-item v-if="canForward" @click="openForward(item)">{{ $t('mailForwarding') }}</el-dropdown-item>
-                    <el-dropdown-item v-if="item.accountId !== userStore.user.account.accountId" @click="setAsTop(item, index)">{{ $t('pin') }}</el-dropdown-item>
+                    <el-dropdown-item v-if="item.accountId !== userStore.user.account.accountId" @click="setAsTop(item)">{{ $t('pin') }}</el-dropdown-item>
                     <el-dropdown-item v-if="item.accountId !== userStore.user.account.accountId && hasPerm('account:delete')"
                                       @click="remove(item)">{{ $t('delete') }}
                     </el-dropdown-item>
@@ -39,8 +54,8 @@
         </el-card>
 
         <!-- Initial Loading Skeleton -->
-        <template v-if="loading">
-          <el-skeleton v-for="i in skeletonRows" :key="i" animated>
+        <template v-if="loading && !accounts.length">
+          <el-skeleton v-for="i in 6" :key="`loading-${i}`" animated>
             <template #template>
               <el-card class="item">
                 <el-skeleton-item variant="p" style="width: 70%; height: 20px; margin-bottom: 25px"/>
@@ -54,7 +69,7 @@
         </template>
 
         <!-- Follow Loading Skeleton -->
-        <template v-if="accounts.length > 0 && !noLoading">
+        <template v-if="accounts.length > 0 && loading">
           <el-skeleton animated>
             <template #template>
               <el-card class="item">
@@ -68,11 +83,14 @@
           </el-skeleton>
         </template>
 
+        <div class="noLoading" v-if="loadFailed">
+          <el-button text type="primary" @click="getAccountList">{{ $t('accountRetry') }}</el-button>
+        </div>
         <div class="noLoading" v-if="noLoading && accounts.length > 0">
           <div>{{ $t('noMoreData') }}</div>
         </div>
         <div class="empty" v-if="noLoading && accounts.length === 0">
-          <el-empty :description="$t('noMessagesFound')"/>
+          <el-empty :description="$t('accountNoResults')"/>
         </div>
       </div>
 
@@ -124,7 +142,7 @@
 </template>
 <script setup>
 import {Icon} from "@iconify/vue";
-import {nextTick, reactive, ref, watch, computed} from "vue";
+import {nextTick, onBeforeUnmount, reactive, ref, watch, computed} from "vue";
 import {
   accountList,
   accountAdd,
@@ -137,7 +155,6 @@ import {
   rotateMailPassword
 } from "@/request/account.js";
 import MailClientSetupDialog from '@/components/MailClientSetupDialog.vue'
-import {sleep} from "@/utils/time-utils.js"
 import {isEmail} from "@/utils/verify-utils.js";
 import {useSettingStore} from "@/store/setting.js";
 import {useAccountStore} from "@/store/account.js";
@@ -158,7 +175,7 @@ const addLoading = ref(false);
 const accounts = reactive([])
 const noLoading = ref(false)
 const loading = ref(false)
-const followLoading = ref(false);
+const loadFailed = ref(false)
 const verifyShow = ref(false)
 const setNameShow = ref(false)
 const setNameLoading = ref(false)
@@ -170,31 +187,53 @@ const mailPasswordLoading = ref(false)
 const mailSetup = reactive({ email: '', password: '', status: '', canRotate: false, imap: {}, smtp: {} })
 const accountName = ref(null)
 const addRef = ref({})
-const scrollbarRef = ref({})
+const scrollbarRef = ref(null)
 let account = null
 let turnstileId = null
 const botJsError = ref(false)
 let verifyToken = ''
 let verifyErrorCount = 0
-let first = true
 let mailSetupRequestId = 0
 let mailPasswordRequestId = 0
 const addForm = reactive({
   email: ''
 })
-let skeletonRows = 10
-const queryParams = {
-  size: 30
+const pageSize = 30
+const searchDelay = 300
+const orderLabels = {
+  default: 'accountOrderDefault',
+  emailAsc: 'accountOrderEmailAsc',
+  emailDesc: 'accountOrderEmailDesc',
+  domain: 'accountOrderDomain',
+  newest: 'accountOrderNewest'
+}
+const orderKey = `account-order:${userStore.user.userId}`
+const order = ref('default')
+const keyword = ref('')
+let queryVersion = 0
+let searchTimer
+
+try {
+  const saved = localStorage.getItem(orderKey)
+  if (Object.hasOwn(orderLabels, saved)) order.value = saved
+} catch {
+  // 浏览器禁用本地存储时沿用默认排序。
 }
 
-if (hasPerm('account:query')) {
-  getAccountList()
-}
+if (hasPerm('account:query')) getAccountList()
 
-watch(() => accountStore.changeUserAccountName, () => {
-  accounts[0].name = accountStore.changeUserAccountName
+onBeforeUnmount(() => {
+  clearTimeout(searchTimer)
+  queryVersion++
 })
 
+watch(() => accountStore.changeUserAccountName, name => {
+  const primary = userStore.user.account
+  primary.name = name
+  const row = accounts.find(item => item.accountId === primary.accountId)
+  if (row) row.name = name
+  if (accountStore.currentAccountId === primary.accountId) accountStore.currentAccount.name = name
+})
 
 window.onTurnstileError = (e) => {
   if (verifyErrorCount >= 4) {
@@ -216,12 +255,6 @@ window.onTurnstileError = (e) => {
 window.onTurnstileSuccess = (token) => {
   verifyToken = token;
 };
-
-function getSkeletonRows() {
-  if (accounts.length > 20) return skeletonRows = 20
-  if (accounts.length === 0) return skeletonRows = 1
-  skeletonRows = accounts.length
-}
 
 function setName() {
 
@@ -248,6 +281,7 @@ function setName() {
 
     if (account.accountId === userStore.user.account.accountId) {
       userStore.user.name = name
+      userStore.user.account.name = name
     }
 
     ElMessage({
@@ -302,7 +336,6 @@ function setAllReceive(account) {
       })
     }
     changeAccount(account);
-    emailStore.emailScroll?.refreshList();
     emailStore.sendScroll?.refreshList();
   })
 }
@@ -374,11 +407,11 @@ function remove(account) {
     type: 'warning'
   }).then(() => {
     accountDelete(account.accountId).then(() => {
-      const index = accounts.findIndex(item => item.accountId === account.accountId);
-      accounts.splice(index, 1);
-      if (accounts.length < queryParams.size) {
-        getAccountList()
+      if (accountStore.currentAccountId === account.accountId) {
+        const primary = userStore.user.account
+        changeAccount(accounts.find(item => item.accountId === primary.accountId) ?? primary)
       }
+      refresh()
       ElMessage({
         message: t('delSuccessMsg'),
         type: 'success',
@@ -388,19 +421,39 @@ function remove(account) {
   });
 }
 
-function refresh() {
-  if (loading.value) {
-    return
+function saveOrder() {
+  try {
+    localStorage.setItem(orderKey, order.value)
+  } catch {
+    // 存储受限时仍可在本次会话中切换排序。
   }
-  loading.value = false
-  followLoading.value = false
-  noLoading.value = false
-  queryParams.accountId = 0
-  queryParams.lastSort = null
-  getSkeletonRows();
-  scrollbarRef.value.setScrollTop(0)
-  accounts.splice(0, accounts.length)
+  refresh()
+}
+
+function search(value) {
+  resetQuery()
+  if (!value.trim()) return getAccountList()
+  searchTimer = setTimeout(() => {
+    searchTimer = undefined
+    getAccountList()
+  }, searchDelay)
+}
+
+function refresh() {
+  resetQuery()
   getAccountList()
+}
+
+function resetQuery() {
+  // 输入时立即作废旧请求，防抖期间也不能追加旧页。
+  queryVersion++
+  clearTimeout(searchTimer)
+  searchTimer = undefined
+  loading.value = false
+  loadFailed.value = false
+  noLoading.value = false
+  scrollbarRef.value?.setScrollTop(0)
+  accounts.length = 0
 }
 
 function changeAccount(account) {
@@ -415,7 +468,7 @@ function add() {
   }, 100)
 }
 
-function setAsTop(account, index) {
+function setAsTop(account) {
   accountSetAsTop(account.accountId).then(() => {
     ElMessage({
       message: t('setSuccess'),
@@ -423,9 +476,9 @@ function setAsTop(account, index) {
       plain: true,
     })
 
-    const [item] = accounts.splice(index, 1);
-    accounts.splice(1, 0, item);
-
+    // 切回置顶顺序，让用户立即看到刚置顶的邮箱。
+    order.value = 'default'
+    saveOrder()
   });
 }
 
@@ -447,47 +500,28 @@ async function copyAccount(account) {
   }
 }
 
-function getAccountList() {
+async function getAccountList() {
+  if (loading.value || noLoading.value || searchTimer !== undefined) return
 
-  if (loading.value || followLoading.value || noLoading.value) return;
+  const version = queryVersion
+  const last = accounts.at(-1)
+  loading.value = true
+  loadFailed.value = false
+  try {
+    const list = await accountList(last?.accountId, pageSize, last?.sort, order.value, keyword.value.trim(), last?.email)
+    if (version !== queryVersion) return
 
-  if (accounts.length === 0) {
-    loading.value = true
-  } else {
-    followLoading.value = true
-  }
-
-  let start = Date.now();
-
-  const accountId = accounts.length > 0 ? accounts.at(-1).accountId : 0;
-  const lastSort = accounts.length > 0 ? accounts.at(-1).sort : null;
-
-  accountList(accountId, queryParams.size, lastSort).then(async list => {
-
-    let end = Date.now();
-    let duration = end - start;
-    if (duration < 300) {
-      await sleep(300 - duration)
-    }
-
-    if (list.length < queryParams.size) {
-      noLoading.value = true
-    }
-    if (accounts.length === 0) {
-      accountStore.currentAccount = list[0]
-    }
-
+    noLoading.value = list.length < pageSize
     accounts.push(...list)
-
-    loading.value = false
-    followLoading.value = false
-    first = false
-  }).catch(() => {
-    loading.value = false
-    followLoading.value = false
-  })
+    // 当前邮箱可位于后续页，或不在本次搜索结果中。
+    const current = list.find(item => item.accountId === accountStore.currentAccountId)
+    if (current) accountStore.currentAccount = current
+  } catch {
+    if (version === queryVersion) loadFailed.value = true
+  } finally {
+    if (version === queryVersion) loading.value = false
+  }
 }
-
 
 function submit() {
 
@@ -536,12 +570,12 @@ function submit() {
 
   addLoading.value = true
   accountAdd(addForm.email.trim().toLowerCase(), verifyToken).then(lifecycle => {
-	const account = lifecycle.account
+    const account = lifecycle.account
     addLoading.value = false
     showAdd.value = false
     addForm.email = ''
     account.mailAccessStatus = 'CONFIGURING'
-    accounts.push(account)
+    refresh()
     verifyToken = ''
     settingStore.settings.addVerifyOpen = account.addVerifyOpen
     ElMessage({
@@ -578,13 +612,18 @@ path[fill="#ffdda1"] {
 
   border-right: 1px solid var(--el-border-color) !important;
   background-color: var(--el-bg-color);
+  display: flex;
+  flex-direction: column;
   height: 100%;
   overflow: hidden;
+  @media (max-width: 767px) {
+    height: calc(100% - 60px);
+  }
 
   .head-opt {
     display: flex;
     align-items: center;
-    height: 38px;
+    flex: 0 0 38px;
     box-shadow: var(--header-actions-border);
     padding-left: 10px;
     padding-right: 10px;
@@ -601,18 +640,21 @@ path[fill="#ffdda1"] {
       margin-left: 2px;
     }
 
-    .head-opt:not(.add) .refresh {
-      margin-left: 5px;
+    .account-order {
+      flex: 1;
+      min-width: 0;
+      margin-left: 12px;
     }
+  }
+
+  .account-search {
+    padding: 10px 10px 0;
   }
 
   .scrollbar {
     width: 100%;
-    height: calc(100% - 38px);
-    overflow: auto;
-    @media (max-width: 767px) {
-      height: calc(100% - 98px);
-    }
+    flex: 1;
+    min-height: 0;
 
     .empty {
       display: flex;
@@ -638,15 +680,15 @@ path[fill="#ffdda1"] {
   .item {
     background-color: var(--el-bg-color);
     border-radius: 8px;
-    padding: 12px 10px;
-    margin-bottom: 10px;
+    padding: 9px 10px;
+    margin-bottom: 6px;
     margin-left: 10px;
     margin-right: 10px;
     cursor: pointer;
 
     .account {
       font-weight: 600;
-      margin-bottom: 20px;
+      margin-bottom: 8px;
       overflow: hidden;
       white-space: nowrap;
       text-overflow: ellipsis;
@@ -681,6 +723,7 @@ path[fill="#ffdda1"] {
 
   .item-choose {
     background: var(--choose-account-background);
+    border-color: var(--el-color-primary);
   }
 }
 
@@ -703,19 +746,6 @@ path[fill="#ffdda1"] {
     margin-right: 20px !important;
     margin-left: 20px !important;
   }
-}
-
-.select {
-  position: absolute;
-  right: 30px;
-  width: 100px;
-  opacity: 0;
-  pointer-events: none;
-}
-
-:deep(.el-pagination .el-select) {
-  width: 100px;
-  background: var(--el-bg-color);
 }
 
 .add-email-turnstile {

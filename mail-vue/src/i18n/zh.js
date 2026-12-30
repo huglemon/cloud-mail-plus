@@ -5,6 +5,22 @@
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 const zh = {
+    accountOrder: '邮箱排序',
+    accountOrderDefault: '默认置顶顺序',
+    accountOrderEmailAsc: '邮箱 A–Z',
+    accountOrderEmailDesc: '邮箱 Z–A',
+    accountOrderDomain: '按域名排序',
+    accountOrderNewest: '新建优先',
+    accountSearchPlaceholder: '搜索邮箱地址或域名',
+    accountNoResults: '未找到邮箱',
+    accountRetry: '加载失败，点击重试',
+    inboxPrimary: '主要',
+    inboxNotifications: '通知',
+    inboxPromotions: '推广',
+    inboxPrimaryHint: '询盘、客户回复与其他未分类的邮件',
+    inboxNotificationsHint: '验证码、安全提醒和自动通知',
+    inboxPromotionsHint: '营销活动、优惠与订阅简报',
+    inboxAllHint: '查看所有收件，包括通知和推广',
     mailThread: '往来邮件',
     threadCurrent: '当前邮件',
     threadEmpty: '未找到其他往来邮件。',

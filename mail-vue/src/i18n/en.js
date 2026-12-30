@@ -5,6 +5,22 @@
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
 const en = {
+    accountOrder: 'Sort mailboxes',
+    accountOrderDefault: 'Default (pinned)',
+    accountOrderEmailAsc: 'Email A–Z',
+    accountOrderEmailDesc: 'Email Z–A',
+    accountOrderDomain: 'By domain',
+    accountOrderNewest: 'Newest first',
+    accountSearchPlaceholder: 'Search email or domain',
+    accountNoResults: 'No mailboxes found',
+    accountRetry: 'Loading failed. Retry',
+    inboxPrimary: 'Primary',
+    inboxNotifications: 'Updates',
+    inboxPromotions: 'Promotions',
+    inboxPrimaryHint: 'Inquiries, replies and other unclassified mail',
+    inboxNotificationsHint: 'Verification codes, security alerts and automated updates',
+    inboxPromotionsHint: 'Offers, campaigns and newsletters',
+    inboxAllHint: 'All incoming mail, including updates and promotions',
     mailThread: 'Conversation',
     threadCurrent: 'Current message',
     threadEmpty: 'No other messages in this conversation.',

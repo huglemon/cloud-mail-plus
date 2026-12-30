@@ -1,3 +1,9 @@
+<!--
+[INPUT]: 邮件分页请求、操作回调、VueUse 虚拟列表与窗口监听。
+[OUTPUT]: 提供邮件滚动、勾选、批量操作和增量插入。
+[POS]: 收件、已发送、星标、草稿和管理列表共用的视图。
+[PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+-->
 <template>
   <div class="email-container">
     <div class="header-actions">
@@ -244,7 +250,7 @@ import {fromNow} from "@/utils/day.js";
 import {useI18n} from "vue-i18n";
 import {EmailUnreadEnum} from "@/enums/email-enum.js";
 import { UseVirtualList } from '@vueuse/components'
-import { useScroll } from '@vueuse/core'
+import { useEventListener, useScroll } from '@vueuse/core'
 import { emailBatchExport } from '@/request/email.js'
 
 const props = defineProps({
@@ -375,13 +381,15 @@ onMounted(() => {
 
 onUnmounted(() => {
   clearInterval(timer)
+  requestSerial++
+  refreshQueued = false
 })
 
 getEmailList()
 
-window.onresize = () => {
+useEventListener(window, 'resize', () => {
   isMobile.value = innerWidth < 1367
-}
+})
 
 function onScroll(e) {
   scrollTop = e.target.scrollTop;
@@ -483,9 +491,9 @@ watch(() => emailStore.addStarEmailId, () => {
   })
 })
 
-window.addEventListener('wheel', (event) => {
+useEventListener(window, 'wheel', () => {
   if (dropdownShow.value) {
-    dropdownRef.value.handleClose();
+    dropdownRef.value?.handleClose();
   }
 })
 
@@ -814,7 +822,7 @@ function updateCheckStatus() {
 function jumpDetails(email) {
 
   if (dropdownShow.value) {
-    dropdownRef.value.handleClose();
+    dropdownRef.value?.handleClose();
     return;
   }
 
@@ -872,6 +880,7 @@ function getEmailList(refresh = false) {
     if (duration < 300 && !emailId) {
         await sleep(300 - duration)
     }
+    if (currentRequestSerial !== requestSerial) return
     firstLoad.value = false
 
     let list = data.list.map(item => ({

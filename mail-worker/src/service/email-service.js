@@ -1,9 +1,10 @@
 /**
- * [INPUT]: 依赖 email/account/att/user/role/star/setting 表、cfEmailService、Resend、attService 与 settingService。
+ * [INPUT]: 依赖 inboxCategoryFilter、email/account/att/user/role/star/setting 表、cfEmailService、Resend、attService 与 settingService。
  * [OUTPUT]: 导出 emailService：列表、详情、收件、发送、草稿原语、批量删除与投递状态查询。
  * [POS]: 邮件读写与投递的核心服务。Webmail、内置 Agent 与外部 AI 草稿发送共用 send；外部 AI 只能经 ai-send-service 触达。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
+import { inboxCategoryFilter } from './inbox-category';
 import orm from '../entity/orm';
 import email from '../entity/email';
 import { attConst, emailConst, isDel, settingConst } from '../const/entity-const';
@@ -78,6 +79,16 @@ const emailService = {
 			allReceive = accountRow.allReceive;
 		}
 
+		const visible = and(
+			allReceive ? undefined : eq(email.accountId, accountId),
+			eq(email.userId, userId),
+			eq(email.type, type),
+			visibleStatus,
+			type === emailConst.type.RECEIVE ? inboxCategoryFilter(params.category) : undefined,
+			eq(email.isDel, isDel.NORMAL),
+			eq(account.isDel, isDel.NORMAL)
+		);
+
 		const query = orm(c)
 			.select({
 				...email,
@@ -94,17 +105,7 @@ const emailService = {
 				account,
 				eq(account.accountId, email.accountId)
 			)
-			.where(
-				and(
-					allReceive ? eq(1,1) : eq(email.accountId, accountId),
-					eq(email.userId, userId),
-					timeSort ? gt(email.emailId, emailId) : lt(email.emailId, emailId),
-					eq(email.type, type),
-					visibleStatus,
-					eq(email.isDel, isDel.NORMAL),
-					eq(account.isDel, isDel.NORMAL)
-				)
-			);
+			.where(and(visible, timeSort ? gt(email.emailId, emailId) : lt(email.emailId, emailId)));
 
 		if (timeSort) {
 			query.orderBy(asc(email.emailId));
@@ -115,30 +116,12 @@ const emailService = {
 		const listQuery = query.limit(size).all();
 
 		const totalQuery = orm(c).select({ total: count() }).from(email)
-			.leftJoin(
-				account,
-				eq(account.accountId, email.accountId)
-			)
-			.where(
-				and(
-					allReceive ? eq(1,1) : eq(email.accountId, accountId),
-					eq(email.userId, userId),
-					eq(email.type, type),
-					visibleStatus,
-					eq(email.isDel, isDel.NORMAL),
-					eq(account.isDel, isDel.NORMAL)
-				)
-		).get();
+			.innerJoin(account, eq(account.accountId, email.accountId))
+			.where(visible).get();
 
-		const latestEmailQuery = orm(c).select().from(email).where(
-			and(
-				allReceive ? eq(1,1) : eq(email.accountId, accountId),
-				eq(email.userId, userId),
-				eq(email.type, type),
-				visibleStatus,
-				eq(email.isDel, isDel.NORMAL)
-			))
-			.orderBy(desc(email.emailId)).limit(1).get();
+		const latestEmailQuery = orm(c).select({ ...email }).from(email)
+			.innerJoin(account, eq(account.accountId, email.accountId))
+			.where(visible).orderBy(desc(email.emailId)).limit(1).get();
 
 		let [list, totalRow, latestEmail] = await Promise.all([listQuery, totalQuery, latestEmailQuery]);
 
@@ -637,13 +620,15 @@ const emailService = {
 			.where(
 				and(
 					gt(email.emailId, emailId),
+					inboxCategoryFilter(params.category),
 					eq(email.userId, userId),
 					eq(email.isDel, isDel.NORMAL),
 					eq(account.isDel, isDel.NORMAL),
 					allReceive ? eq(1,1) : eq(email.accountId, accountId),
 					eq(email.type, emailConst.type.RECEIVE)
 				))
-			.orderBy(desc(email.emailId))
+			// 从游标向前取，突发超过 20 封时下一轮可接续读取。
+			.orderBy(asc(email.emailId))
 			.limit(20);
 
 		await this.emailAddAtt(c, list);

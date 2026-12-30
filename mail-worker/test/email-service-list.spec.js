@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 ai-access-fixture 的内存 D1 夹具与 emailService.list。
- * [OUTPUT]: 验证 /email/list 查询参数 type 为字符串时仍按数值类型过滤。
+ * [OUTPUT]: 验证发件箱草稿隔离与收件分类的分页、计数和增量刷新。
  * [POS]: 邮件列表边界的回归测试；防止 SEND+SAVING 服务端草稿混入已发送列表。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -40,5 +40,72 @@ describe('emailService.list', () => {
 
 		expect(result.list.map(row => row.emailId)).toEqual([103]);
 		expect(result.total).toBe(1);
+	});
+
+	const inbox = { accountId: '11', allReceive: '0', type: '0', size: '50', timeSort: '0' };
+
+	function seedInbox() {
+		const insert = fixture.sqlite.prepare(`
+			INSERT INTO email(email_id, user_id, account_id, send_email, subject, in_reply_to)
+			VALUES (?, 7, 11, ?, ?, ?)
+		`);
+		insert.run(106, 'no-reply@website.test', 'New contact form submission', '');
+		insert.run(107, 'notification@website.test', 'RFQ - 100 tons', '');
+		insert.run(108, 'noreply@website.test', '新询盘通知', '');
+		insert.run(109, 'no-reply@website.test', 'Your verification code', '');
+		insert.run(110, 'news@brand.test', 'Summer sale: 20% off', '');
+		insert.run(111, 'newsletter@brand.test', 'Weekly newsletter', '');
+		insert.run(112, 'buyer@test.com', 'Re: Weekly newsletter', '<sent@test>');
+		insert.run(113, 'customer@test.com', 'Something new', '');
+		insert.run(114, 'service@bank.test', '安全提醒', '');
+		insert.run(115, 'noreply@store.test', '限时优惠', '');
+		insert.run(116, 'customer@test.com', null, '');
+		fixture.sqlite.exec('UPDATE email SET is_del=1 WHERE email_id=114');
+	}
+
+	it('分类互斥且覆盖全部邮件，回复、表单、询盘和未知邮件留在主要', async () => {
+		seedInbox();
+		for (const [category, ids] of Object.entries({
+			primary: [116,113,112,108,107,106,105,101],
+			notifications: [109],
+			promotions: [115,111,110],
+		})) {
+			const result = await emailService.list(fixture.c, { ...inbox, category }, 7);
+			expect(result.list.map(item => item.emailId)).toEqual(ids);
+			expect(result.total).toBe(ids.length);
+			expect(result.latestEmail.emailId).toBe(ids[0]);
+		}
+		for (const category of [undefined, 'all', 'unknown']) {
+			const result = await emailService.list(fixture.c, { ...inbox, category, allReceive: '1' }, 7);
+			expect(result.total).toBe(12);
+		}
+	});
+
+	it('分页、正序与增量轮询共用分类条件，空分类从零开始', async () => {
+		const query = { ...inbox, category: 'promotions', size: '2' };
+		const empty = await emailService.list(fixture.c, query, 7);
+		expect(empty.latestEmail.emailId).toBe(0);
+		seedInbox();
+		const page = await emailService.list(fixture.c, { ...query, emailId: '111' }, 7);
+		expect(page.list.map(row => row.emailId)).toEqual([110]);
+		expect(page.total).toBe(3);
+		const asc = await emailService.list(fixture.c, { ...query, timeSort: '1' }, 7);
+		expect(asc.list.map(row => row.emailId)).toEqual([110,111]);
+		const latest = await emailService.latest(fixture.c, { ...query, emailId: '110' }, 7);
+		expect(latest.map(row => row.emailId)).toEqual([111,115]);
+	});
+
+	it('一次收到超过一页的通知时，增量游标不跳过较早邮件', async () => {
+		const insert = fixture.sqlite.prepare(`
+			INSERT INTO email(email_id, user_id, account_id, send_email, subject)
+			VALUES (?, 7, 11, 'no-reply@system.test', 'Login')
+		`);
+		const ids = Array.from({ length: 23 }, (_, i) => 200 + i);
+		ids.forEach(id => insert.run(id));
+		const params = { ...inbox, category: 'notifications', emailId: 0 };
+		const first = await emailService.latest(fixture.c, params, 7);
+		const next = await emailService.latest(fixture.c, { ...params, emailId: first.at(-1).emailId }, 7);
+		expect(first).toHaveLength(20);
+		expect([...first, ...next].map(row => row.emailId)).toEqual(ids);
 	});
 });

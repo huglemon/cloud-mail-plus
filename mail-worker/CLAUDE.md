@@ -2,9 +2,13 @@
 > L2 | 父级: ../CLAUDE.md
 
 成员清单
+src/service/account-service.js: 用户邮箱查询、按地址和域名搜索、排序游标与邮箱配置。
+src/service/inbox-category.js: 根据回复标识、主题和发件人生成收件分类条件。
+test/account-list.spec.js: 验证排序、搜索、跨页游标和用户隔离。
+test/email-service-list.spec.js: 验证分类、计数、分页、轮询和草稿隔离。
 src/api/email-api.js: 用户邮件路由，按登录用户读取会话目录和正文。
 src/service/email-thread-service.js: 按邮箱和邮件引用查询往来邮件，按需返回纯文本。
-src/service/email-service.js: Webmail 发送、站内共享标识与回复目标校验。
+src/service/email-service.js: 收件分类查询、发送、站内共享标识与回复目标校验。
 src/service/raw-send-service.js: SMTP 原始邮件投递与回复头归档。
 test/email-thread.spec.js: 会话匹配、隔离和正文回归测试。
 test/raw-send-api.spec.js: SMTP 投递与归档回归测试。

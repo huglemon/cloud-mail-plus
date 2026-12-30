@@ -1,26 +1,42 @@
+<!--
+[INPUT]: 邮箱状态、分类收件请求、邮件滚动列表与自动刷新设置。
+[OUTPUT]: 提供分类浏览、时间排序和增量收件。
+[POS]: 用户收件箱视图，保留当前分类与邮件详情的导航状态。
+[PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+-->
 <template>
-  <emailScroll ref="scroll"
-               :cancel-success="cancelStar"
-               :star-success="addStar"
-               :getEmailList="getEmailList"
-               :emailDelete="emailDelete"
-               :emailPermanentDelete="emailPermanentDelete"
-               :star-add="starAdd"
-               :star-cancel="starCancel"
-               :time-sort="params.timeSort"
-               :email-read="emailRead"
-               :show-unread="true"
-               actionLeft="4px"
-               @jump="jumpContent"
-  >
-    <template #first>
-      <Icon class="icon" @click="changeTimeSort" icon="material-symbols-light:timer-arrow-down-outline"
-            v-if="params.timeSort === 0" width="28" height="28"/>
-      <Icon class="icon" @click="changeTimeSort" icon="material-symbols-light:timer-arrow-up-outline" v-else
-            width="28" height="28"/>
-    </template>
+  <section class="inbox">
+    <nav class="categories" :aria-label="$t('inbox')">
+      <button v-for="item in categories" :key="item.id" type="button"
+              :aria-pressed="category === item.id" :title="$t(item.hint)"
+              @click="category = item.id">
+        <Icon :icon="item.icon" width="18" aria-hidden="true"/>
+        {{ $t(item.label) }}
+      </button>
+    </nav>
+    <emailScroll ref="scroll" :key="listKey"
+                 :cancel-success="cancelStar"
+                 :star-success="addStar"
+                 :getEmailList="getEmailList"
+                 :emailDelete="emailDelete"
+                 :emailPermanentDelete="emailPermanentDelete"
+                 :star-add="starAdd"
+                 :star-cancel="starCancel"
+                 :time-sort="timeSort"
+                 :email-read="emailRead"
+                 :show-unread="true"
+                 actionLeft="4px"
+                 @jump="jumpContent"
+    >
+      <template #first>
+        <Icon class="icon" @click="changeTimeSort" icon="material-symbols-light:timer-arrow-down-outline"
+              v-if="timeSort === 0" width="28" height="28"/>
+        <Icon class="icon" @click="changeTimeSort" icon="material-symbols-light:timer-arrow-up-outline" v-else
+              width="28" height="28"/>
+      </template>
 
-  </emailScroll>
+    </emailScroll>
+  </section>
 </template>
 
 <script setup>
@@ -30,8 +46,7 @@ import {useSettingStore} from "@/store/setting.js";
 import emailScroll from "@/components/email-scroll/index.vue"
 import {emailList, emailDelete, emailPermanentDelete, emailLatest, emailRead} from "@/request/email.js";
 import {starAdd, starCancel} from "@/request/star.js";
-import {defineOptions, h, onMounted, reactive, ref, watch} from "vue";
-import {sleep} from "@/utils/time-utils.js";
+import {computed, defineOptions, onMounted, onBeforeUnmount, ref} from "vue";
 import router from "@/router/index.js";
 import {Icon} from "@iconify/vue";
 import { useRoute } from 'vue-router'
@@ -44,24 +59,22 @@ const route = useRoute();
 const emailStore = useEmailStore();
 const accountStore = useAccountStore();
 const settingStore = useSettingStore();
-const scroll = ref({})
-const params = reactive({
-  timeSort: 0,
-})
-
-onMounted(() => {
-  emailStore.emailScroll = scroll;
-  latest()
-})
-
-
-watch(() => accountStore.currentAccountId, () => {
-  scroll.value.refreshList();
-})
+const categories = [
+  { id: 'primary', label: 'inboxPrimary', hint: 'inboxPrimaryHint', icon: 'mdi:inbox-outline' },
+  { id: 'notifications', label: 'inboxNotifications', hint: 'inboxNotificationsHint', icon: 'mdi:bell-outline' },
+  { id: 'promotions', label: 'inboxPromotions', hint: 'inboxPromotionsHint', icon: 'mdi:tag-outline' },
+  { id: 'all', label: 'all', hint: 'inboxAllHint', icon: 'mdi:email-multiple-outline' }
+]
+const category = ref('primary')
+const timeSort = ref(0)
+const scroll = ref(null)
+// 每个筛选组合独立持有分页游标、勾选项和请求，旧响应仅能更新离开的列表。
+const listKey = computed(() => [
+  accountStore.currentAccountId, accountStore.currentAccount.allReceive, category.value, timeSort.value
+].join(':'))
 
 function changeTimeSort() {
-  params.timeSort = params.timeSort ? 0 : 1
-  scroll.value.refreshList();
+  timeSort.value = timeSort.value ? 0 : 1
 }
 
 function jumpContent(email) {
@@ -73,61 +86,34 @@ function jumpContent(email) {
   router.push('/message')
 }
 
-const existIds = new Set();
+let timer
+let stopped = false
+
+function scheduleRefresh() {
+  const interval = settingStore.settings.autoRefresh
+  timer = setTimeout(latest, interval > 1 ? interval * 1000 : 3000)
+}
+
+onMounted(scheduleRefresh)
+
+onBeforeUnmount(() => {
+  stopped = true
+  clearTimeout(timer)
+})
 
 async function latest() {
-  while (true) {
-
-    let autoRefresh = settingStore.settings.autoRefresh;
-    await sleep(autoRefresh > 1 ? autoRefresh * 1000 : 3000);
-
-    if (route.name !== 'email') {
-      continue;
-    }
-
-    const latestId = scroll.value.latestEmail?.emailId
-
-    if (!scroll.value.firstLoad && autoRefresh > 1) {
-      try {
-        const accountId = accountStore.currentAccountId
-        const allReceive = scroll.value.latestEmail?.allReceive
-        const curTimeSort = params.timeSort
-        let list = []
-
-        //确保发起请求时最后一个邮件是当前账号的,或者
-        if (accountId === scroll.value.latestEmail?.reqAccountId) {
-          list = await emailLatest(latestId, accountId, allReceive);
-        }
-
-        //确保请求回来后，账号没有切换，时间排序没有改变，全部邮件类型没变
-        if (accountId === accountStore.currentAccountId && params.timeSort === curTimeSort && allReceive === accountStore.currentAccount.allReceive) {
-          if (list.length > 0) {
-
-            for (let email of list) {
-
-              email.reqAccountId = accountId;
-              email.allReceive = allReceive;
-
-              if (!existIds.has(email.emailId)) {
-
-                existIds.add(email.emailId)
-                scroll.value.addItem(email)
-
-                await sleep(50)
-              }
-
-            }
-
-          }
-
-        }
-      } catch (e) {
-        if (e.code === 401 || e.code === 403) {
-          settingStore.settings.autoRefresh = 0;
-        }
-        console.error(e)
-      }
-    }
+  const list = scroll.value
+  const cursor = list?.latestEmail
+  try {
+    if (route.name !== 'email' || !(settingStore.settings.autoRefresh > 1) || !cursor) return
+    const rows = await emailLatest(cursor.emailId, accountStore.currentAccountId,
+        accountStore.currentAccount.allReceive, category.value)
+    if (stopped || list !== scroll.value || list.latestEmail !== cursor) return
+    for (const row of rows) list.addItem(row)
+  } catch (error) {
+    if (error?.code === 401 || error?.code === 403) settingStore.settings.autoRefresh = 0
+  } finally {
+    if (!stopped) scheduleRefresh()
   }
 }
 
@@ -140,18 +126,48 @@ function cancelStar(email) {
 }
 
 function getEmailList(emailId, size) {
-  const accountId =  accountStore.currentAccountId;
-  const allReceive = accountStore.currentAccount.allReceive;
-  return emailList(accountId, allReceive, emailId, params.timeSort, size, 0).then(data => {
-    data.latestEmail.reqAccountId = accountId;
-    data.latestEmail.allReceive = allReceive;
-    return data;
-  })
+  return emailList(accountStore.currentAccountId, accountStore.currentAccount.allReceive,
+      emailId, timeSort.value, size, 0, category.value)
 }
-
 </script>
-<style>
-.icon {
+
+<style scoped>
+.inbox {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  overflow: hidden;
+  height: 100%;
+}
+.categories {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+.categories button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 2px;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  font: inherit;
+  font-size: 14px;
+  color: var(--el-text-color-regular);
   cursor: pointer;
+}
+.categories button:hover { background: var(--el-fill-color-light); }
+.categories button[aria-pressed="true"] {
+  color: var(--el-color-primary);
+  border-bottom-color: currentColor;
+  font-weight: 600;
+}
+.categories button:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -3px; }
+.icon { cursor: pointer; }
+@media (max-width: 600px) {
+  .categories button { font-size: 12px; flex-direction: column; gap: 3px; min-height: 52px; }
 }
 </style>
