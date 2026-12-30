@@ -1,3 +1,9 @@
+<!--
+[INPUT]: 邮件列表、邮箱状态与收件人地址格式化函数。
+[OUTPUT]: 已发送邮件列表与星标操作。
+[POS]: 已发送页面，复用收件箱的邮件列表组件。
+[PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
+-->
 <template>
   <emailScroll ref="sendScroll"
                :cancel-success="cancelStar"
@@ -26,6 +32,7 @@
 </template>
 
 <script setup>
+import { sentRecipientLabel } from '@/utils/mail-recipient.js'
 import {useAccountStore} from "@/store/account.js";
 import {useEmailStore} from "@/store/email.js";
 import emailScroll from "@/components/email-scroll/index.vue"
@@ -65,16 +72,6 @@ function jumpContent(email) {
   emailStore.contentData.showStar = true
   emailStore.contentData.showReply = true
   router.push('/message')
-}
-
-function sentRecipientLabel(email) {
-  if (email?.toEmail) return email.toEmail;
-  try {
-    const recipients = JSON.parse(email?.recipient || '[]');
-    return recipients.map(item => item?.address).filter(Boolean).join(', ');
-  } catch {
-    return '';
-  }
 }
 
 function addStar(email) {

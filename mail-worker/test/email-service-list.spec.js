@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 ai-access-fixture 的内存 D1 夹具与 emailService.list。
- * [OUTPUT]: 验证发件箱草稿隔离与收件分类的分页、计数和增量刷新。
+ * [OUTPUT]: 验证邮箱星标隔离、发件箱草稿与收件分类的分页、计数和增量刷新。
  * [POS]: 邮件列表边界的回归测试；防止 SEND+SAVING 服务端草稿混入已发送列表。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -107,5 +107,28 @@ describe('emailService.list', () => {
 		const next = await emailService.latest(fixture.c, { ...params, emailId: first.at(-1).emailId }, 7);
 		expect(first).toHaveLength(20);
 		expect([...first, ...next].map(row => row.emailId)).toEqual(ids);
+	});
+
+	it('聚合模式下星标只显示当前邮箱自己的收发邮件，排除草稿与删除记录', async () => {
+		fixture.sqlite.exec(`
+			INSERT INTO account(account_id,user_id,email) VALUES (14,7,'second@test');
+			INSERT INTO email(email_id,user_id,account_id,is_del) VALUES (106,7,14,0),(107,7,11,1);
+			INSERT INTO star(email_id,user_id) VALUES (101,7),(102,8),(103,7),(104,7),(105,8),(106,7),(107,7);
+		`);
+		const query = { ...inbox, category: 'starred', allReceive: '1', size: '1' };
+		const page = await emailService.list(fixture.c, query, 7);
+		expect(page.total).toBe(2);
+		expect(page.list[0]).toMatchObject({ emailId: 103, isStar: 1, type: 1 });
+		expect(page.latestEmail.emailId).toBe(103);
+		const next = await emailService.list(fixture.c, { ...query, emailId: 103 }, 7);
+		expect(next.list.map(row => row.emailId)).toEqual([101]);
+		const latest = await emailService.latest(fixture.c, { ...query, emailId: 0 }, 7);
+		expect(latest.map(row => [row.emailId, row.isStar])).toEqual([[101,1],[103,1]]);
+		const other = await emailService.list(fixture.c, { ...query, accountId: '14' }, 7);
+		expect(other.list.map(row => row.emailId)).toEqual([106]);
+		const foreign = await emailService.list(fixture.c, { ...query, accountId: '12' }, 7);
+		expect(foreign.total).toBe(0);
+		fixture.sqlite.exec('DELETE FROM star WHERE email_id=103');
+		expect((await emailService.list(fixture.c, query, 7)).total).toBe(1);
 	});
 });

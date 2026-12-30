@@ -17,6 +17,8 @@ const zh = {
     accountNoResults: '未找到邮箱',
     accountRetry: '加载失败，点击重试',
     inboxPrimary: '主要',
+    inboxStarred: '星标',
+    inboxStarredHint: '仅查看当前邮箱已加星标的收件和已发送邮件',
     inboxNotifications: '通知',
     inboxPromotions: '推广',
     inboxPrimaryHint: '询盘、客户回复与其他未分类的邮件',

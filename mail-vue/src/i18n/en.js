@@ -17,6 +17,8 @@ const en = {
     accountNoResults: 'No mailboxes found',
     accountRetry: 'Loading failed. Retry',
     inboxPrimary: 'Primary',
+    inboxStarred: 'Starred',
+    inboxStarredHint: 'Starred incoming and sent mail in this mailbox only',
     inboxNotifications: 'Updates',
     inboxPromotions: 'Promotions',
     inboxPrimaryHint: 'Inquiries, replies and other unclassified mail',

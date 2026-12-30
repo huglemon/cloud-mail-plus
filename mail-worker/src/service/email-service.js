@@ -1,6 +1,6 @@
 /**
  * [INPUT]: 依赖 inboxCategoryFilter、email/account/att/user/role/star/setting 表、cfEmailService、Resend、attService 与 settingService。
- * [OUTPUT]: 导出 emailService：列表、详情、收件、发送、草稿原语、批量删除与投递状态查询。
+ * [OUTPUT]: 导出 emailService：分类与邮箱星标列表、详情、收件、发送、草稿原语、批量删除与投递状态查询。
  * [POS]: 邮件读写与投递的核心服务。Webmail、内置 Agent 与外部 AI 草稿发送共用 send；外部 AI 只能经 ai-send-service 触达。
  * [PROTOCOL]: 变更时更新此头部，然后检查 CLAUDE.md
  */
@@ -42,6 +42,22 @@ function sanitizeHeaderValue(value) {
 	return String(value || '').replace(/[\r\n]/g, '').trim();
 }
 
+// 星标跨收发方向，但始终限定当前邮箱，不继承聚合开关。
+function mailboxFilter(c, userId, accountId, allReceive, type, category) {
+	const visible = and(
+		eq(email.userId, userId),
+		eq(email.isDel, isDel.NORMAL),
+		eq(account.isDel, isDel.NORMAL)
+	);
+	if (category === 'starred') {
+		const starredIds = orm(c).select({ id: star.emailId }).from(star).where(eq(star.userId, userId));
+		return and(visible, eq(account.userId, userId), eq(email.accountId, accountId),
+			ne(email.status, emailConst.status.SAVING), inArray(email.emailId, starredIds));
+	}
+	return and(visible, allReceive ? undefined : eq(email.accountId, accountId), eq(email.type, type),
+		type === emailConst.type.SEND ? ne(email.status, emailConst.status.SAVING) : inboxCategoryFilter(category));
+}
+
 const emailService = {
 
 	async list(c, params, userId) {
@@ -59,11 +75,6 @@ const emailService = {
 			size = 50;
 		}
 
-		// 发送箱不得混入服务端草稿（status=SAVING）：内置 Agent 与外部 AI 都在此存放未发送草稿。
-		const visibleStatus = type === emailConst.type.SEND
-			? ne(email.status, emailConst.status.SAVING)
-			: undefined;
-
 		if (!emailId) {
 
 			if (timeSort) {
@@ -79,15 +90,7 @@ const emailService = {
 			allReceive = accountRow.allReceive;
 		}
 
-		const visible = and(
-			allReceive ? undefined : eq(email.accountId, accountId),
-			eq(email.userId, userId),
-			eq(email.type, type),
-			visibleStatus,
-			type === emailConst.type.RECEIVE ? inboxCategoryFilter(params.category) : undefined,
-			eq(email.isDel, isDel.NORMAL),
-			eq(account.isDel, isDel.NORMAL)
-		);
+		const visible = mailboxFilter(c, userId, accountId, allReceive, type, params.category);
 
 		const query = orm(c)
 			.select({
@@ -612,21 +615,12 @@ const emailService = {
 			allReceive = accountRow.allReceive;
 		}
 
-		let list = await orm(c).select({...email}).from(email)
-			.leftJoin(
-				account,
-				eq(account.accountId, email.accountId)
-			)
-			.where(
-				and(
-					gt(email.emailId, emailId),
-					inboxCategoryFilter(params.category),
-					eq(email.userId, userId),
-					eq(email.isDel, isDel.NORMAL),
-					eq(account.isDel, isDel.NORMAL),
-					allReceive ? eq(1,1) : eq(email.accountId, accountId),
-					eq(email.type, emailConst.type.RECEIVE)
-				))
+		const visible = mailboxFilter(c, userId, Number(accountId), allReceive, emailConst.type.RECEIVE, params.category);
+		const list = await orm(c).select({ ...email, isStar: sql`CASE WHEN ${star.starId} IS NULL THEN 0 ELSE 1 END` })
+			.from(email)
+			.innerJoin(account, eq(account.accountId, email.accountId))
+			.leftJoin(star, and(eq(star.emailId, email.emailId), eq(star.userId, userId)))
+			.where(and(gt(email.emailId, emailId), visible))
 			// 从游标向前取，突发超过 20 封时下一轮可接续读取。
 			.orderBy(asc(email.emailId))
 			.limit(20);

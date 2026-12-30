@@ -71,7 +71,7 @@
               <div v-if="!showStar"></div>
               <div class="title" :class="accountShow ? 'title-column' : 'title-column'">
 
-                <div class="email-sender" :style=" (showStatus ? 'gap: 10px;' : '') + ((item.unread === EmailUnreadEnum.UNREAD && showUnread)  ? 'font-weight: bold' : '')">
+                <div class="email-sender" :style=" (showStatus ? 'gap: 10px;' : '') + ((isUnread(item))  ? 'font-weight: bold' : '')">
                   <div class="email-status" v-if="showStatus">
                     <el-tooltip effect="dark" :content="item.statusIcon.content">
                       <Icon :icon="item.statusIcon.icon" :style="`color: ${item.statusIcon.color}`" width="20" height="20"/>
@@ -85,7 +85,7 @@
                   <div v-else></div>
                   <span class="name">
                     <span>
-                      <div class="unread" v-if="isMobile && (item.unread === EmailUnreadEnum.UNREAD && showUnread) "/>
+                      <div class="unread" v-if="isMobile && (isUnread(item)) "/>
                       <slot name="name" :email="item"> {{ item.name }}</slot>
                     </span>
                     <span>
@@ -96,8 +96,8 @@
                 </div>
                 <div>
                   <div class="email-text">
-                    <span class="email-subject" :style="(item.unread === EmailUnreadEnum.UNREAD && showUnread)  ? 'font-weight: bold' : ''">
-                      <div class="unread" v-if="!isMobile && (item.unread === EmailUnreadEnum.UNREAD && showUnread) "/>
+                    <span class="email-subject" :style="(isUnread(item))  ? 'font-weight: bold' : ''">
+                      <div class="unread" v-if="!isMobile && (isUnread(item)) "/>
                       <slot name="subject" :email="item" >
                         {{ item.subject || '\u200B' }}
                       </slot>
@@ -121,7 +121,7 @@
                 </div>
               </div>
               <div class="email-right" :style="showUserInfo ? 'align-self: start;':''">
-                <span class="email-time" :style="(item.unread === EmailUnreadEnum.UNREAD && showUnread) ? 'font-weight: bold' : ''">{{ item.formatCreateTime }}</span>
+                <span class="email-time" :style="(isUnread(item)) ? 'font-weight: bold' : ''">{{ item.formatCreateTime }}</span>
               </div>
             </div>
             <skeletonBlock v-else-if="item.expand === 'loading'"
@@ -593,6 +593,10 @@ function cleanSpace(text) {
       .trim();
 }
 
+function isUnread(item) {
+  return props.showUnread && item.type !== 1 && item.unread === EmailUnreadEnum.UNREAD
+}
+
 function starChange(email) {
 
   if (!email.isStar) {
@@ -744,6 +748,7 @@ function deleteEmail(emailIds) {
     emailList.forEach((item, index) => {
       if (emailId === item.emailId) {
         emailList.splice(index, 1);
+        total.value = Math.max(0, total.value - 1)
       }
     })
   })

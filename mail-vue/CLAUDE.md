@@ -4,7 +4,9 @@
 成员清单
 src/layout/account/index.vue: 中间邮箱栏，提供地址搜索、排序、分页和邮箱设置。
 src/request/account.js: 邮箱列表游标、搜索、排序和邮箱设置的 HTTP 请求。
-src/views/email/index.vue: 分类收件箱，按邮箱和类别切换列表与增量轮询。
+src/views/email/index.vue: 分类收件箱与当前邮箱星标，按邮箱和类别切换列表与增量轮询。
+src/views/send/index.vue: 已发送邮件列表与星标操作。
+src/utils/mail-recipient.js: 已发送与星标列表共用的收件人地址格式化函数。
 src/components/email-scroll/index.vue: 虚拟邮件列表、勾选与批量操作。
 src/store/email.js: 详情、星标和列表联动状态。
 src/views/content/index.vue: 邮件详情，用户邮箱展示往来邮件入口。
